@@ -7,6 +7,7 @@ import type { AppRepositories } from "./repositories/interfaces";
 import { createAISettingsRouter } from "./routes/aiSettings";
 import { createCategoriesRouter } from "./routes/categories";
 import { createContactsRouter } from "./routes/contacts";
+import { createEntriesRouter } from "./routes/entries";
 import { createHealthRouter } from "./routes/health";
 import { createIngestRouter } from "./routes/ingest";
 import { createReportsRouter } from "./routes/reports";
@@ -69,6 +70,7 @@ export function createApp(
   app.use("/api/whatsapp", createWhatsAppRouter(waManager, repos));
   app.use("/api/ingest", createIngestRouter(ingestionService));
   app.use("/api/reports", createReportsRouter(repos));
+  app.use("/api/entries", createEntriesRouter(repos));
   app.use("/api/contacts", createContactsRouter(repos));
   app.use("/api/categories", createCategoriesRouter(repos));
 

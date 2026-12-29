@@ -9,7 +9,8 @@ import type {
   ItemStatus,
   ItemType,
   SlipEntryRecord,
-  SlipEntryWithItemMeta
+  SlipEntryWithItemMeta,
+  UpdateSlipEntryInput
 } from "../../types/models";
 
 interface ItemRow {
@@ -204,6 +205,95 @@ export class SqliteIngestedItemsRepository implements IngestedItemsRepository {
       .all(...insertedIds) as SlipEntryRow[];
 
     return rows.map(mapSlipEntryRow);
+  }
+
+  findSlipEntryById(entryId: number): SlipEntryRecord | null {
+    const row = this.db
+      .query(
+        `SELECT se.*, c.name AS category_name
+         FROM slip_entries se
+         INNER JOIN categories c ON c.id = se.category_id
+         WHERE se.id = ?`
+      )
+      .get(entryId) as SlipEntryRow | null;
+    return row ? mapSlipEntryRow(row) : null;
+  }
+
+  updateSlipEntry(entryId: number, input: UpdateSlipEntryInput): SlipEntryRecord | null {
+    const existing = this.findSlipEntryById(entryId);
+    if (!existing) {
+      return null;
+    }
+
+    const nextRawText = input.raw_text !== undefined ? input.raw_text.trim() : existing.raw_text;
+    const nextCategoryId = input.category_id !== undefined ? input.category_id : existing.category_id;
+    const nextCost = input.cost !== undefined ? input.cost : existing.cost;
+    const nextSlipRef = input.slip_ref !== undefined ? input.slip_ref : existing.slip_ref;
+    const nextSlipDate = input.slip_date !== undefined ? input.slip_date : existing.slip_date;
+    const nextNeedsReview =
+      input.needs_review !== undefined ? (input.needs_review ? 1 : 0) : existing.needs_review ? 1 : 0;
+
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE slip_entries
+           SET raw_text = ?, category_id = ?, cost = ?, slip_ref = ?, slip_date = ?, needs_review = ?
+           WHERE id = ?`
+        )
+        .run(
+          nextRawText,
+          nextCategoryId,
+          nextCost,
+          nextSlipRef,
+          nextSlipDate,
+          nextNeedsReview,
+          entryId
+        );
+
+      if (nextCategoryId !== existing.category_id) {
+        this.db
+          .prepare("DELETE FROM item_categories WHERE item_id = ?")
+          .run(existing.item_id);
+
+        const remainingCats = this.db
+          .query("SELECT DISTINCT category_id FROM slip_entries WHERE item_id = ?")
+          .all(existing.item_id) as Array<{ category_id: number }>;
+
+        const now = new Date().toISOString();
+        const insertCat = this.db.prepare(
+          `INSERT OR IGNORE INTO item_categories (item_id, category_id, created_at)
+           VALUES (?, ?, ?)`
+        );
+        for (const cat of remainingCats) {
+          insertCat.run(existing.item_id, cat.category_id, now);
+        }
+      }
+    });
+
+    tx();
+    return this.findSlipEntryById(entryId);
+  }
+
+  resolveSlipEntriesByItem(itemId: number, slipRef?: string | null): number {
+    if (slipRef && slipRef.trim()) {
+      const result = this.db
+        .prepare(
+          `UPDATE slip_entries
+           SET needs_review = 0
+           WHERE item_id = ? AND slip_ref = ? AND needs_review = 1`
+        )
+        .run(itemId, slipRef.trim());
+      return Number(result.changes);
+    }
+
+    const result = this.db
+      .prepare(
+        `UPDATE slip_entries
+         SET needs_review = 0
+         WHERE item_id = ? AND needs_review = 1`
+      )
+      .run(itemId);
+    return Number(result.changes);
   }
 
   getSlipEntriesForItem(itemId: number): SlipEntryRecord[] {

@@ -14,7 +14,8 @@ export const DEFAULT_GEMINI_MODEL: GeminiModelId = "gemini-3.8-flash";
 export const GEMINI_MODEL_OPTIONS: GeminiModelId[] = [
   "gemini-3.8-flash",
   "gemini-4-hydrogen",
-  "gemini-3.5-flash-lite"
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite"
 ];
 
 function extractHostFromUri(uri: string | undefined): string | null {

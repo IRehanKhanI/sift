@@ -3,7 +3,8 @@ import path from "node:path";
 export const ALLOWED_GEMINI_MODELS = [
   "gemini-3.8-flash",
   "gemini-4-hydrogen",
-  "gemini-3.5-flash-lite"
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite"
 ] as const;
 
 export type GeminiModelId = (typeof ALLOWED_GEMINI_MODELS)[number];

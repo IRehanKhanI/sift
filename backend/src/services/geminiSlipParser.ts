@@ -252,9 +252,10 @@ export class GeminiSlipParser implements SlipParser {
   private queue: Promise<void> = Promise.resolve();
   private lastRequestCompletedMs = 0;
   private readonly minIntervalMs = 350;
-  private readonly maxRetries = 2;
-  private readonly baseBackoffMs = 1000;
-  private readonly requestTimeoutMs = 15000;
+  private readonly maxRetries = 1;
+  private readonly baseBackoffMs = 900;
+  private readonly textTimeoutMs = 15000;
+  private readonly imageTimeoutMs = 35000;
 
   constructor(config: AppConfig) {
     this.settingsPath = path.join(path.dirname(config.dbPath), "ai_settings.json");
@@ -375,25 +376,41 @@ export class GeminiSlipParser implements SlipParser {
       }
     });
 
+    const isImageRequest = Boolean(request.imagePath);
+    const timeoutMs = isImageRequest ? this.imageTimeoutMs : this.textTimeoutMs;
+
     const candidateModels = Array.from(
-      new Set<string>([this.state.model, "gemini-3.5-flash-lite", "gemini-3.8-flash"])
+      new Set<string>([
+        this.state.model,
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+        "gemini-flash-latest"
+      ])
     );
 
     let lastError: Error | null = null;
     for (const modelId of candidateModels) {
       const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(modelId)}:generateContent`;
       try {
-        const payload = await this.fetchWithBackoff(endpoint, apiKey, body, modelId);
+        const payload = await this.fetchWithBackoff(endpoint, apiKey, body, modelId, timeoutMs);
         const rawText = extractGeminiText(payload);
         if (!rawText) {
           return { slips: [] };
         }
         const parsedJson = JSON.parse(rawText) as unknown;
+        if (modelId !== this.state.model) {
+          console.log(`Gemini fallback succeeded with ${modelId} (configured: ${this.state.model}).`);
+        }
         return sanitizeParsedPayload(parsedJson, request.activeCategories);
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
         const shouldFallback =
-          /\(503\)|\(429\)|\(404\)|rate limit|high demand|timeout|abort/i.test(lastError.message);
+          /\(503\)|\(429\)|\(404\)|rate limit|high demand|timeout|timed out|abort|unavailable/i.test(
+            lastError.message
+          );
         if (!shouldFallback) {
           throw lastError;
         }
@@ -408,13 +425,14 @@ export class GeminiSlipParser implements SlipParser {
     endpoint: string,
     apiKey: string,
     body: string,
-    modelId: string
+    modelId: string,
+    timeoutMs: number
   ): Promise<unknown> {
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
       let response: Response;
       try {
         response = await fetch(endpoint, {
@@ -426,6 +444,15 @@ export class GeminiSlipParser implements SlipParser {
           body,
           signal: controller.signal
         });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const isAbort =
+          (error instanceof Error && error.name === "AbortError") ||
+          /abort/i.test(message);
+        if (isAbort) {
+          throw new Error(`Gemini request timed out on ${modelId} after ${timeoutMs}ms.`);
+        }
+        throw error;
       } finally {
         clearTimeout(timeout);
       }
@@ -446,7 +473,7 @@ export class GeminiSlipParser implements SlipParser {
       const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
       const exponential = this.baseBackoffMs * Math.pow(2, attempt);
       const jitter = Math.floor(Math.random() * 300);
-      const delayMs = Math.min(8000, Math.max(retryAfterMs ?? 0, exponential + jitter));
+      const delayMs = Math.min(5000, Math.max(retryAfterMs ?? 0, exponential + jitter));
       lastError = new Error(
         `Gemini rate limit (${response.status}) on ${modelId}, retrying in ${delayMs}ms.`
       );

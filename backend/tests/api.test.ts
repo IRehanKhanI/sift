@@ -353,6 +353,54 @@ describe("Sift Gemini slip parsing backend", () => {
     const searchRes = await fetch(`${baseUrl}/api/reports/search?q=4852`);
     const searchJson = (await searchRes.json()) as { count: number };
     expect(searchJson.count).toBe(2);
+
+    const unclearCat = countsJson.counts.find((c) => c.category_name === "Unclear / Needs Review")!;
+    const doubleCat = countsJson.counts.find((c) => c.category_name === "Double Digit")!;
+    const unclearItemsRes = await fetch(`${baseUrl}/api/categories/${unclearCat.category_id}/items`);
+    const unclearItemsJson = (await unclearItemsRes.json()) as {
+      items: Array<{ id: number; item_id: number }>;
+    };
+    expect(unclearItemsJson.items.length).toBe(2);
+
+    const targetEntry = unclearItemsJson.items[0];
+    const patchRes = await fetch(`${baseUrl}/api/entries/${targetEntry.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        raw_text: "99 - 120",
+        category_id: doubleCat.category_id,
+        cost: 120,
+        needs_review: false
+      })
+    });
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as {
+      entry: { raw_text: string; category_id: number; cost: number; needs_review: boolean };
+    };
+    expect(patchJson.entry.raw_text).toBe("99 - 120");
+    expect(patchJson.entry.category_id).toBe(doubleCat.category_id);
+    expect(patchJson.entry.cost).toBe(120);
+    expect(patchJson.entry.needs_review).toBe(false);
+
+    const resolveItemRes = await fetch(`${baseUrl}/api/entries/resolve-item/${targetEntry.item_id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({})
+    });
+    expect(resolveItemRes.status).toBe(200);
+    expect(((await resolveItemRes.json()) as { resolved_count: number }).resolved_count).toBe(1);
+
+    const afterCountsRes = await fetch(`${baseUrl}/api/reports/counts?slip_date=2026-12-20`);
+    const afterCountsJson = (await afterCountsRes.json()) as {
+      grand_total: { entry_count: number; total_cost: number; needs_review_count: number };
+    };
+    expect(afterCountsJson.grand_total.entry_count).toBe(10);
+    expect(afterCountsJson.grand_total.total_cost).toBe(1320);
+    expect(afterCountsJson.grand_total.needs_review_count).toBe(2);
+
+    const afterInAllRes = await fetch(`${baseUrl}/api/reports/in-all-categories`);
+    const afterInAllJson = (await afterInAllRes.json()) as { count: number };
+    expect(afterInAllJson.count).toBe(1);
   });
 
   it("retries 429 rate-limit responses and persists Gemini settings", async () => {

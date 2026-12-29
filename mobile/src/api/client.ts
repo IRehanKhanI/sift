@@ -8,6 +8,7 @@ import type {
   InAllCategoriesResponse,
   IngestedItemWithMeta,
   ReportCountsResponse,
+  SlipEntryRecord,
   WhatsAppContactItem,
   WhatsAppStatusResponse
 } from "../types";
@@ -266,5 +267,38 @@ export const siftApi = {
     return requestJson<void>(baseUrl, `/api/categories/${id}`, {
       method: "DELETE"
     });
+  },
+
+  updateSlipEntry(
+    baseUrl: string,
+    entryId: number,
+    payload: Partial<{
+      raw_text: string;
+      category_id: number;
+      cost: number;
+      slip_ref: string | null;
+      slip_date: string | null;
+      needs_review: boolean;
+    }>
+  ): Promise<{ entry: SlipEntryRecord }> {
+    return requestJson<{ entry: SlipEntryRecord }>(baseUrl, `/api/entries/${entryId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    });
+  },
+
+  resolveItemEntries(
+    baseUrl: string,
+    itemId: number,
+    slipRef?: string | null
+  ): Promise<{ item_id: number; resolved_count: number }> {
+    return requestJson<{ item_id: number; resolved_count: number }>(
+      baseUrl,
+      `/api/entries/resolve-item/${itemId}`,
+      {
+        method: "POST",
+        body: JSON.stringify(slipRef ? { slip_ref: slipRef } : {})
+      }
+    );
   }
 };

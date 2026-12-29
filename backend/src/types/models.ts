@@ -132,6 +132,15 @@ export interface CreateSlipEntryInput {
   slip_printed_or_circled_total: number | null;
 }
 
+export interface UpdateSlipEntryInput {
+  raw_text?: string;
+  category_id?: number;
+  cost?: number;
+  slip_ref?: string | null;
+  slip_date?: string | null;
+  needs_review?: boolean;
+}
+
 export interface SlipEntryRecord {
   id: number;
   item_id: number;

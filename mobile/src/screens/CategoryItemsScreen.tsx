@@ -2,16 +2,17 @@ import React, { useMemo, useState } from "react";
 import { FlatList, Image, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useQuery } from "@tanstack/react-query";
-import { Surface, Text } from "react-native-paper";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Surface, Text } from "react-native-paper";
 import { siftApi } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
+import { EntryEditorSheet } from "../components/EntryEditorSheet";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { ImagePreviewModal } from "../components/ImagePreviewModal";
 import { LoadingRows } from "../components/LoadingRows";
 import { useSiftStore } from "../store/useSiftStore";
 import { colors, radii, spacing, typography } from "../theme/tokens";
-import type { IngestedItemWithMeta, SlipEntryWithItemMeta } from "../types";
+import type { IngestedItemWithMeta, SlipEntryRecord, SlipEntryWithItemMeta } from "../types";
 import {
   formatCost,
   formatShortTimestamp,
@@ -67,12 +68,14 @@ function toPreviewItem(entry: SlipEntryWithItemMeta): IngestedItemWithMeta {
 
 export function CategoryItemsScreen({ route }: Props) {
   const { categoryId } = route.params;
+  const queryClient = useQueryClient();
   const backendUrl = useSiftStore((s) => s.backendUrl);
   const datePreset = useSiftStore((s) => s.datePreset);
   const selectedContactId = useSiftStore((s) => s.selectedContactId);
   const selectedSlipDate = useSiftStore((s) => s.selectedSlipDate);
   const needsReviewOnly = useSiftStore((s) => s.needsReviewOnly);
   const [previewItem, setPreviewItem] = useState<IngestedItemWithMeta | null>(null);
+  const [editingEntry, setEditingEntry] = useState<SlipEntryRecord | null>(null);
 
   const bounds = useMemo(() => getDateRangeBounds(datePreset), [datePreset]);
 
@@ -94,6 +97,21 @@ export function CategoryItemsScreen({ route }: Props) {
         needs_review: needsReviewOnly
       }),
     staleTime: 0
+  });
+
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: ["report-counts"] });
+    void queryClient.invalidateQueries({ queryKey: ["report-in-all"] });
+    void queryClient.invalidateQueries({ queryKey: ["report-all-items"] });
+    void queryClient.invalidateQueries({ queryKey: ["report-search"] });
+    void queryClient.invalidateQueries({ queryKey: ["category-items"] });
+    void queryClient.invalidateQueries({ queryKey: ["health"] });
+  };
+
+  const quickResolveMutation = useMutation({
+    mutationFn: (entryId: number) =>
+      siftApi.updateSlipEntry(backendUrl, entryId, { needs_review: false }),
+    onSuccess: invalidateAll
   });
 
   const entries = query.data?.items ?? [];
@@ -154,6 +172,40 @@ export function CategoryItemsScreen({ route }: Props) {
             <Text style={styles.timestamp}>
               {`${item.contact_display_name} · ${formatShortTimestamp(item.received_at)}`}
             </Text>
+
+            <View style={styles.actionRow}>
+              <Button
+                mode="outlined"
+                compact
+                icon="pencil-outline"
+                onPress={() => setEditingEntry(item)}
+                textColor={colors.ink}
+                style={styles.actionBtn}
+                contentStyle={styles.actionBtnContent}
+                labelStyle={styles.actionBtnLabel}
+              >
+                {item.needs_review ? "Fix Entry" : "Edit"}
+              </Button>
+              {item.needs_review ? (
+                <Button
+                  mode="contained-tonal"
+                  compact
+                  icon="check"
+                  loading={
+                    quickResolveMutation.isPending && quickResolveMutation.variables === item.id
+                  }
+                  disabled={quickResolveMutation.isPending}
+                  onPress={() => quickResolveMutation.mutate(item.id)}
+                  buttonColor={colors.accentSoft}
+                  textColor={colors.accentOnSoft}
+                  style={styles.resolveBtn}
+                  contentStyle={styles.actionBtnContent}
+                  labelStyle={styles.actionBtnLabel}
+                >
+                  Mark Resolved
+                </Button>
+              ) : null}
+            </View>
           </View>
         </Pressable>
       </Surface>
@@ -222,6 +274,11 @@ export function CategoryItemsScreen({ route }: Props) {
         item={previewItem}
         baseUrl={backendUrl}
         onClose={() => setPreviewItem(null)}
+      />
+
+      <EntryEditorSheet
+        entry={editingEntry}
+        onClose={() => setEditingEntry(null)}
       />
     </View>
   );
@@ -369,5 +426,26 @@ const styles = StyleSheet.create({
     ...typography.mono,
     fontSize: 11,
     marginTop: spacing.xs + 2
+  },
+  actionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm,
+    marginTop: spacing.sm + 2
+  },
+  actionBtn: {
+    borderRadius: radii.pill,
+    borderColor: colors.borderStrong
+  },
+  resolveBtn: {
+    borderRadius: radii.pill
+  },
+  actionBtnContent: {
+    minHeight: 38
+  },
+  actionBtnLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    marginHorizontal: 10
   }
 });

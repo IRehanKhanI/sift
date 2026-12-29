@@ -19,6 +19,7 @@ import type {
   SlipParseResult,
   UpdateCategoryInput,
   UpdateContactInput,
+  UpdateSlipEntryInput,
   UpsertWhatsAppContactInput,
   WhatsAppContact,
   WhatsAppContactWithAllowed
@@ -61,6 +62,9 @@ export interface IngestedItemsRepository {
   updateStatus(id: number, status: ItemStatus, processedAt: string | null): void;
   attachCategories(itemId: number, categoryIds: number[]): void;
   insertSlipEntries(entries: CreateSlipEntryInput[]): SlipEntryRecord[];
+  findSlipEntryById(entryId: number): SlipEntryRecord | null;
+  updateSlipEntry(entryId: number, input: UpdateSlipEntryInput): SlipEntryRecord | null;
+  resolveSlipEntriesByItem(itemId: number, slipRef?: string | null): number;
   getSlipEntriesForItem(itemId: number): SlipEntryRecord[];
   getCategoryNamesForItem(itemId: number): string[];
   countTotal(): number;

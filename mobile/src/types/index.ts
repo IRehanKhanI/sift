@@ -7,7 +7,11 @@ export type WhatsAppConnectionState =
   | "qr_ready"
   | "awaiting_pairing_code"
   | "disconnected";
-export type GeminiModelId = "gemini-3.8-flash" | "gemini-4-hydrogen" | "gemini-3.5-flash-lite";
+export type GeminiModelId =
+  | "gemini-3.8-flash"
+  | "gemini-4-hydrogen"
+  | "gemini-3.5-flash-lite"
+  | "gemini-3.1-flash-lite";
 
 export interface AISettingsResponse {
   model: GeminiModelId;
