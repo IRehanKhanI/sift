@@ -29,6 +29,12 @@ function parseOptionalString(value: unknown): string | undefined {
   return value.trim();
 }
 
+function parseOptionalBoolean(value: unknown): boolean | undefined {
+  if (value === "true" || value === "1") return true;
+  if (value === "false" || value === "0") return false;
+  return undefined;
+}
+
 export function createCategoriesRouter(repos: AppRepositories): Router {
   const router = Router();
 
@@ -92,15 +98,20 @@ export function createCategoriesRouter(repos: AppRepositories): Router {
       return;
     }
 
-    const items = repos.items.listByCategoryId(id, {
+    const items = repos.items.listEntriesByCategoryId(id, {
       start_date: parseOptionalString(req.query.start_date),
       end_date: parseOptionalString(req.query.end_date),
-      contact_id: parseOptionalInt(req.query.contact_id)
+      contact_id: parseOptionalInt(req.query.contact_id),
+      slip_date: parseOptionalString(req.query.slip_date),
+      needs_review: parseOptionalBoolean(req.query.needs_review)
     });
+
+    const totalCost = items.reduce((sum, entry) => sum + entry.cost, 0);
 
     res.json({
       category,
       count: items.length,
+      total_cost: totalCost,
       items
     });
   });

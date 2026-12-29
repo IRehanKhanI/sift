@@ -1,11 +1,13 @@
 import React, { useEffect } from "react";
 import { StatusBar } from "react-native";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { NavigationContainer } from "@react-navigation/native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PaperProvider } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RootNavigator } from "./navigation/RootNavigator";
 import { useSiftStore } from "./store/useSiftStore";
-import { colors } from "./theme/tokens";
+import { siftPaperTheme } from "./theme/paperTheme";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,12 +32,25 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <QueryClientProvider client={queryClient}>
-        <StatusBar barStyle="dark-content" />
-        <NavigationContainer>
-          <RootNavigator />
-        </NavigationContainer>
-      </QueryClientProvider>
+      <PaperProvider
+        theme={siftPaperTheme}
+        settings={{
+          icon: ({ name, color, size }) => (
+            <MaterialCommunityIcons
+              name={name as keyof typeof MaterialCommunityIcons.glyphMap}
+              color={color}
+              size={size}
+            />
+          )
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <StatusBar barStyle="dark-content" />
+          <NavigationContainer>
+            <RootNavigator />
+          </NavigationContainer>
+        </QueryClientProvider>
+      </PaperProvider>
     </SafeAreaProvider>
   );
 }

@@ -1,42 +1,55 @@
 import React, { useEffect, useState } from "react";
 import {
   Alert,
-  Image,
   KeyboardAvoidingView,
   Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
-  Text,
-  TextInput,
   View
 } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Surface, Text, TextInput } from "react-native-paper";
 import { siftApi } from "../api/client";
 import { FilterChip } from "../components/FilterChip";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { StatusPill } from "../components/StatusPill";
-import { normalizeBaseUrl } from "../storage/settingsStorage";
+import {
+  GEMINI_MODEL_OPTIONS,
+  getAutoDetectSource,
+  normalizeBaseUrl
+} from "../storage/settingsStorage";
 import { useSiftStore } from "../store/useSiftStore";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
-import type { AIProviderMode, OpenAIModelId } from "../types";
-
-const MODEL_OPTIONS: OpenAIModelId[] = ["gpt-6-luna", "gpt-6.2-sol"];
+import { colors, radii, spacing, typography } from "../theme/tokens";
+import type { GeminiModelId } from "../types";
+import type { ReportStackParamList } from "./ReportScreen";
 
 export function SettingsScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<ReportStackParamList>>();
   const backendUrl = useSiftStore((s) => s.backendUrl);
-  const staticMode = useSiftStore((s) => s.staticMode);
-  const setStaticMode = useSiftStore((s) => s.setStaticMode);
-  const openaiModel = useSiftStore((s) => s.openaiModel);
-  const openaiApiKeyOverride = useSiftStore((s) => s.openaiApiKeyOverride);
+  const detectedBackendUrl = useSiftStore((s) => s.detectedBackendUrl);
+  const isManualBackendUrl = useSiftStore((s) => s.isManualBackendUrl);
+  const geminiModel = useSiftStore((s) => s.geminiModel);
+  const geminiApiKeyOverride = useSiftStore((s) => s.geminiApiKeyOverride);
+  const guideDismissed = useSiftStore((s) => s.guideDismissed);
   const saveBackendUrl = useSiftStore((s) => s.setBackendUrl);
-  const saveModel = useSiftStore((s) => s.setOpenAIModel);
-  const saveApiKeyOverride = useSiftStore((s) => s.setOpenAIApiKeyOverride);
+  const resetBackendUrlToAuto = useSiftStore((s) => s.resetBackendUrlToAuto);
+  const saveModel = useSiftStore((s) => s.setGeminiModel);
+  const saveApiKeyOverride = useSiftStore((s) => s.setGeminiApiKeyOverride);
+  const setGuideDismissed = useSiftStore((s) => s.setGuideDismissed);
+
+  const [pairPhoneInput, setPairPhoneInput] = useState("");
+  const [pairingLoading, setPairingLoading] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [localPairingCode, setLocalPairingCode] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [isWaitingLink, setIsWaitingLink] = useState(false);
 
   const [urlInput, setUrlInput] = useState(backendUrl);
-  const [freeKeyInput, setFreeKeyInput] = useState("");
-  const [apiKeyInput, setApiKeyInput] = useState(openaiApiKeyOverride);
+  const [apiKeyInput, setApiKeyInput] = useState(geminiApiKeyOverride);
   const [savingUrl, setSavingUrl] = useState(false);
   const [testingUrl, setTestingUrl] = useState(false);
   const [savingAi, setSavingAi] = useState(false);
@@ -51,8 +64,8 @@ export function SettingsScreen() {
   }, [backendUrl]);
 
   useEffect(() => {
-    setApiKeyInput(openaiApiKeyOverride);
-  }, [openaiApiKeyOverride]);
+    setApiKeyInput(geminiApiKeyOverride);
+  }, [geminiApiKeyOverride]);
 
   const healthQuery = useQuery({
     queryKey: ["health", backendUrl],
@@ -71,91 +84,98 @@ export function SettingsScreen() {
     queryFn: () => siftApi.getWhatsAppStatus(backendUrl),
     retry: 1,
     refetchInterval: (query) => {
-      const state = query.state.data?.state;
-      return state === "qr_ready" || state === "connecting" ? 3000 : 12000;
+      const st = query.state.data?.status;
+      if (isWaitingLink || st === "awaiting_pairing_code" || st === "connecting") {
+        return 2500;
+      }
+      return 12000;
     }
   });
+
+  const wa = whatsappQuery.data;
+  const waStatus = wa?.status ?? "disconnected";
+
+  useEffect(() => {
+    if (waStatus === "connected") {
+      setIsWaitingLink(false);
+      setLocalPairingCode(null);
+      setPairError(null);
+      void healthQuery.refetch();
+    }
+  }, [waStatus]);
 
   const logoutMutation = useMutation({
     mutationFn: () => siftApi.logoutWhatsApp(backendUrl),
     onSuccess: () => {
+      setLocalPairingCode(null);
+      setPairError(null);
+      setIsWaitingLink(false);
       void whatsappQuery.refetch();
       void healthQuery.refetch();
     }
   });
 
-  const aiMode: AIProviderMode = aiSettingsQuery.data?.provider ?? "free";
-
-  const handleSwitchProvider = async (nextProvider: AIProviderMode) => {
-    setAiStatus(null);
-    setSavingAi(true);
+  const handleRequestPairingCode = async () => {
+    const digits = pairPhoneInput.replace(/[^\d]/g, "");
+    if (digits.length < 7) {
+      setPairError("Enter your phone number with country code (e.g., +91 98765 43210).");
+      return;
+    }
+    setPairError(null);
+    setCodeCopied(false);
+    setPairingLoading(true);
     try {
-      const updated = await siftApi.updateAISettings(backendUrl, { provider: nextProvider });
-      setAiStatus(
-        nextProvider === "free"
-          ? updated.local_fallback_active
-            ? "Switched to Free (Local keyword fallback — no key required)."
-            : `Switched to Free (${updated.free_model}).`
-          : `Switched to Paid OpenAI (${updated.paid_model}).`
-      );
-      void aiSettingsQuery.refetch();
-      void healthQuery.refetch();
+      const response = await siftApi.requestWhatsAppPairingCode(backendUrl, digits);
+      setLocalPairingCode(response.pairingCode);
+      setIsWaitingLink(true);
+      void whatsappQuery.refetch();
     } catch (error) {
-      setAiStatus(error instanceof Error ? error.message : "Could not switch AI provider.");
+      setPairError(error instanceof Error ? error.message : "Could not generate pairing code.");
     } finally {
-      setSavingAi(false);
+      setPairingLoading(false);
     }
   };
 
-  const handleSelectPaidModel = async (model: OpenAIModelId) => {
+  const activePairingCode = waStatus === "connected" ? null : wa?.pairingCode ?? localPairingCode;
+
+  const handleCopyCode = async () => {
+    if (!activePairingCode) return;
+    await Clipboard.setStringAsync(activePairingCode);
+    setCodeCopied(true);
+    setTimeout(() => setCodeCopied(false), 2000);
+  };
+
+  const handleSelectGeminiModel = async (model: GeminiModelId) => {
+    setAiStatus(null);
     await saveModel(model);
     try {
-      await siftApi.updateAISettings(backendUrl, { paid_model: model });
-      setAiStatus(`Paid model set to ${model}.`);
+      await siftApi.updateAISettings(backendUrl, { model });
+      setAiStatus(`Gemini model switched to ${model}.`);
       void aiSettingsQuery.refetch();
       void healthQuery.refetch();
     } catch {
-      setAiStatus(`Saved ${model} locally.`);
+      setAiStatus(`Saved ${model} on device (backend unreachable).`);
     }
   };
 
-  const handleSaveFreeKey = async () => {
-    setSavingAi(true);
-    setAiStatus(null);
-    try {
-      const updated = await siftApi.updateAISettings(backendUrl, {
-        provider: "free",
-        free_api_key: freeKeyInput.trim()
-      });
-      setFreeKeyInput("");
-      setAiStatus(
-        updated.has_free_key
-          ? `Free key saved. Using ${updated.free_model}.`
-          : "Cleared free key. Using local keyword fallback."
-      );
-      void aiSettingsQuery.refetch();
-      void healthQuery.refetch();
-    } catch (error) {
-      setAiStatus(error instanceof Error ? error.message : "Could not save free key.");
-    } finally {
-      setSavingAi(false);
-    }
-  };
-
-  const handleSavePaidKey = async () => {
+  const handleSaveGeminiKey = async () => {
     setSavingAi(true);
     setAiStatus(null);
     try {
       const savedLocal = await saveApiKeyOverride(apiKeyInput);
       setApiKeyInput(savedLocal);
-      await siftApi.updateAISettings(backendUrl, {
-        paid_api_key: savedLocal
+      const updated = await siftApi.updateAISettings(backendUrl, {
+        api_key: savedLocal
       });
-      setAiStatus(savedLocal ? "Paid OpenAI key saved securely." : "Cleared OpenAI key.");
+      setAiStatus(
+        savedLocal
+          ? `GEMINI_API_KEY override saved securely (${updated.api_key_source}).`
+          : `Override cleared. Using ${updated.api_key_source === "env" ? "backend/.env key" : "no key"}.`
+      );
       void aiSettingsQuery.refetch();
       void healthQuery.refetch();
     } catch (error) {
-      setAiStatus(error instanceof Error ? error.message : "Could not save OpenAI key.");
+      setAiStatus(error instanceof Error ? error.message : "Could not save Gemini API key.");
     } finally {
       setSavingAi(false);
     }
@@ -176,6 +196,21 @@ export function SettingsScreen() {
     }
   };
 
+  const handleUseAutoUrl = async () => {
+    setSavingUrl(true);
+    setTestResult(null);
+    try {
+      const autoUrl = await resetBackendUrlToAuto();
+      setUrlInput(autoUrl);
+      setTestResult({ ok: true, message: `Switched to auto-detected URL: ${autoUrl}` });
+      void healthQuery.refetch();
+      void aiSettingsQuery.refetch();
+      void whatsappQuery.refetch();
+    } finally {
+      setSavingUrl(false);
+    }
+  };
+
   const handleTestConnection = async () => {
     setTestingUrl(true);
     setTestResult(null);
@@ -184,7 +219,7 @@ export function SettingsScreen() {
       const health = await siftApi.getHealth(target);
       setTestResult({
         ok: true,
-        message: `Connected (${health.model}) · ${health.item_count} total items`
+        message: `Connected (${health.model}) · ${health.item_count} total entries`
       });
     } catch (error) {
       setTestResult({
@@ -196,10 +231,15 @@ export function SettingsScreen() {
     }
   };
 
+  const handleShowSetupGuide = async () => {
+    await setGuideDismissed(false);
+    navigation.navigate("ReportHome");
+  };
+
   const confirmUnlink = () => {
     Alert.alert(
       "Unlink WhatsApp?",
-      "This resets the saved Baileys session on the server and generates a new QR code.",
+      "This resets the saved Baileys session on the server so you can link again.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -211,24 +251,33 @@ export function SettingsScreen() {
     );
   };
 
-  const wa = whatsappQuery.data;
-  const waState = wa?.state ?? "disconnected";
   const waTone =
-    waState === "connected"
+    waStatus === "connected"
       ? "active"
-      : waState === "qr_ready" || waState === "connecting"
+      : waStatus === "awaiting_pairing_code" || waStatus === "qr_ready" || waStatus === "connecting"
         ? "warning"
         : "error";
+
   const waLabel =
-    waState === "connected"
+    waStatus === "connected"
       ? "Connected"
-      : waState === "qr_ready"
-        ? "QR Ready"
-        : waState === "connecting"
+      : waStatus === "awaiting_pairing_code"
+        ? "Waiting for Link"
+        : waStatus === "connecting"
           ? "Connecting"
-          : "Disconnected";
+          : waStatus === "qr_ready"
+            ? "Ready to Pair"
+            : "Disconnected";
 
   const aiSnapshot = aiSettingsQuery.data;
+  const activeModel = aiSnapshot?.model ?? geminiModel;
+  const autoSource = getAutoDetectSource();
+  const autoSourceLabel =
+    autoSource === "env"
+      ? "Windows startup script (mobile/.env)"
+      : autoSource === "expo"
+        ? "Expo Go dev host IP"
+        : "Localhost fallback";
 
   return (
     <KeyboardAvoidingView
@@ -256,53 +305,88 @@ export function SettingsScreen() {
           />
         }
       >
-        <Text style={styles.sectionHeader}>PREVIEW & DEMO MODE</Text>
-        <View style={styles.cardPadded}>
+        <Text style={styles.sectionHeader}>LINK WITH PHONE NUMBER</Text>
+        <Surface elevation={1} style={styles.cardPadded}>
           <View style={styles.rowBetween}>
             <View style={styles.flex}>
-              <Text style={styles.rowTitle}>Static Handwritten Notes</Text>
+              <Text style={styles.rowTitle}>Personal WhatsApp</Text>
               <Text style={styles.monoHint}>
-                Shows bundled handwritten note images & sample counts without needing the server.
-              </Text>
-            </View>
-            <Switch
-              value={staticMode}
-              onValueChange={(value) => void setStaticMode(value)}
-              trackColor={{ false: colors.borderStrong, true: colors.accent }}
-              thumbColor={colors.surface}
-              accessibilityLabel="Toggle static demo mode"
-            />
-          </View>
-        </View>
-
-        <Text style={styles.sectionHeader}>WHATSAPP LINK STATUS</Text>
-        <View style={styles.cardPadded}>
-          <View style={styles.rowBetween}>
-            <View style={styles.flex}>
-              <Text style={styles.rowTitle}>Personal WhatsApp (Baileys)</Text>
-              <Text style={styles.monoHint}>
-                {waState === "connected" && wa?.phone_number
-                  ? `Linked to +${wa.phone_number}`
-                  : waState === "qr_ready"
-                    ? "Scan this QR in WhatsApp → Linked Devices"
-                    : whatsappQuery.isError
-                      ? "Backend unreachable"
-                      : wa?.last_error ?? "Waiting for server connection"}
+                {waStatus === "connected" && wa?.linkedPhone
+                  ? `Linked to +${wa.linkedPhone}`
+                  : whatsappQuery.isError
+                    ? "Backend unreachable"
+                    : "Link directly from this phone without a QR code"}
               </Text>
             </View>
             <StatusPill label={waLabel} tone={waTone} />
           </View>
 
-          {waState === "qr_ready" && wa?.qr_data_url ? (
-            <View style={styles.qrBox}>
-              <Image
-                source={{ uri: wa.qr_data_url }}
-                style={styles.qrImage}
-                resizeMode="contain"
-                accessibilityLabel="WhatsApp linking QR code"
+          {waStatus !== "connected" ? (
+            <>
+              <TextInput
+                mode="outlined"
+                label="WhatsApp Phone Number (with country code)"
+                value={pairPhoneInput}
+                onChangeText={setPairPhoneInput}
+                style={styles.paperInput}
+                placeholder="+91 98765 43210"
+                keyboardType="phone-pad"
+                autoCorrect={false}
+                outlineColor={colors.borderStrong}
+                activeOutlineColor={colors.accent}
               />
+
+              <View style={styles.singleButtonTop}>
+                <PrimaryButton
+                  label="Get Pairing Code"
+                  onPress={() => void handleRequestPairingCode()}
+                  loading={pairingLoading}
+                  disabled={whatsappQuery.isError}
+                />
+              </View>
+
+              {pairError ? <Text style={styles.errorText}>{pairError}</Text> : null}
+
+              {activePairingCode ? (
+                <View style={styles.pairingCodeCard}>
+                  <Text style={styles.pairingEyebrow}>YOUR 8-CHARACTER PAIRING CODE</Text>
+                  <Text selectable style={styles.pairingCodeValue}>
+                    {activePairingCode}
+                  </Text>
+                  <View style={styles.copyCodeWrap}>
+                    <PrimaryButton
+                      label={codeCopied ? "Code Copied" : "Copy Code"}
+                      icon={codeCopied ? "check" : "content-copy"}
+                      onPress={() => void handleCopyCode()}
+                      variant="secondary"
+                    />
+                  </View>
+                  <Text style={styles.waitingHint}>
+                    Checking connection automatically every 2.5 seconds...
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.stepsBox}>
+                <Text style={styles.stepsTitle}>How to link:</Text>
+                <Text style={styles.stepLine}>
+                  1. Open WhatsApp → Settings → Linked Devices → Link a Device
+                </Text>
+                <Text style={styles.stepLine}>
+                  2. Tap "Link with phone number instead"
+                </Text>
+                <Text style={styles.stepLine}>
+                  3. Enter the 8-character code shown above
+                </Text>
+              </View>
+            </>
+          ) : (
+            <View style={styles.connectedNote}>
+              <Text style={styles.connectedNoteText}>
+                WhatsApp is linked. Go to Contacts → Import from WhatsApp to pick which chats to track.
+              </Text>
             </View>
-          ) : null}
+          )}
 
           <View style={styles.buttonRow}>
             <View style={styles.flex}>
@@ -314,7 +398,7 @@ export function SettingsScreen() {
             </View>
             <View style={styles.flex}>
               <PrimaryButton
-                label="Unlink / New QR"
+                label="Unlink"
                 onPress={confirmUnlink}
                 variant="danger"
                 loading={logoutMutation.isPending}
@@ -322,127 +406,124 @@ export function SettingsScreen() {
               />
             </View>
           </View>
-        </View>
+        </Surface>
 
-        <Text style={styles.sectionHeader}>AI PROVIDER (FREE / PAID)</Text>
-        <View style={styles.cardPadded}>
+        <Text style={styles.sectionHeader}>SETUP GUIDE</Text>
+        <Surface elevation={1} style={styles.cardPadded}>
+          <Text style={styles.rowTitle}>Step-by-step checklist</Text>
+          <Text style={styles.guideDesc}>
+            {guideDismissed
+              ? "Reopen the interactive checklist on the Report screen to verify backend, WhatsApp, contacts, and first slip."
+              : "The setup checklist is currently visible on the Report screen."}
+          </Text>
+          <View style={styles.singleButtonTop}>
+            <PrimaryButton
+              label="Show Setup Guide on Home"
+              icon="playlist-check"
+              onPress={() => void handleShowSetupGuide()}
+              variant="tonal"
+            />
+          </View>
+        </Surface>
+
+        <Text style={styles.sectionHeader}>GEMINI FREE API</Text>
+        <Surface elevation={1} style={styles.cardPadded}>
           <View style={styles.rowBetween}>
-            <Text style={styles.fieldLabel}>Active Mode</Text>
+            <Text style={styles.fieldLabel}>Gemini Model</Text>
             <StatusPill
-              label={
-                aiMode === "paid"
-                  ? "Paid OpenAI"
-                  : aiSnapshot?.local_fallback_active
-                    ? "Free · Local Fallback"
-                    : "Free · Gemini Vision"
-              }
-              tone={aiMode === "paid" ? "active" : "warning"}
+              label={aiSnapshot?.has_api_key ? `Key: ${aiSnapshot.api_key_source}` : "No API Key"}
+              tone={aiSnapshot?.has_api_key ? "active" : "warning"}
             />
           </View>
 
           <View style={styles.chipRow}>
-            <FilterChip
-              label="Free (Gemini / Local)"
-              selected={aiMode === "free"}
-              onPress={() => void handleSwitchProvider("free")}
-            />
-            <FilterChip
-              label="Paid (OpenAI)"
-              selected={aiMode === "paid"}
-              onPress={() => void handleSwitchProvider("paid")}
-            />
+            {GEMINI_MODEL_OPTIONS.map((model) => (
+              <FilterChip
+                key={model}
+                label={model}
+                selected={activeModel === model}
+                onPress={() => void handleSelectGeminiModel(model)}
+              />
+            ))}
           </View>
 
           <Text style={styles.monoHint}>
-            Active backend engine: {aiSnapshot?.active_model ?? healthQuery.data?.model ?? "unknown"}
+            {`Active backend model: ${aiSnapshot?.model ?? healthQuery.data?.model ?? "unknown"}`}
           </Text>
 
-          {aiMode === "free" ? (
-            <>
-              <Text style={[styles.fieldLabel, styles.spacedTop]}>
-                Free Gemini API Key (optional)
-              </Text>
-              <TextInput
-                value={freeKeyInput}
-                onChangeText={setFreeKeyInput}
-                style={styles.input}
-                placeholder={
-                  aiSnapshot?.has_free_key
-                    ? "Key saved on server (paste to replace)"
-                    : "Leave empty for zero-key local fallback"
-                }
-                placeholderTextColor={colors.inkTertiary}
-                autoCapitalize="none"
-                autoCorrect={false}
-                secureTextEntry
+          <TextInput
+            mode="outlined"
+            label="Optional GEMINI_API_KEY Override"
+            value={apiKeyInput}
+            onChangeText={setApiKeyInput}
+            style={styles.paperInput}
+            placeholder={
+              aiSnapshot?.has_api_key ? "Paste key to override backend/.env" : "AIza..."
+            }
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+            outlineColor={colors.borderStrong}
+            activeOutlineColor={colors.accent}
+          />
+          <View style={styles.buttonRow}>
+            <View style={styles.flex}>
+              <PrimaryButton
+                label="Save Key Override"
+                onPress={() => void handleSaveGeminiKey()}
+                variant="secondary"
+                loading={savingAi}
               />
-              <View style={styles.singleAction}>
+            </View>
+            {apiKeyInput.length > 0 || aiSnapshot?.api_key_source === "override" ? (
+              <View style={styles.flex}>
                 <PrimaryButton
-                  label="Save Free Key"
-                  onPress={() => void handleSaveFreeKey()}
-                  variant="secondary"
-                  loading={savingAi}
+                  label="Clear Override"
+                  onPress={() => {
+                    setApiKeyInput("");
+                    void (async () => {
+                      setSavingAi(true);
+                      try {
+                        await saveApiKeyOverride("");
+                        await siftApi.updateAISettings(backendUrl, { api_key: "" });
+                        setAiStatus("Override cleared. Using backend/.env key.");
+                        void aiSettingsQuery.refetch();
+                      } finally {
+                        setSavingAi(false);
+                      }
+                    })();
+                  }}
+                  variant="danger"
+                  disabled={savingAi}
                 />
               </View>
-            </>
-          ) : (
-            <>
-              <Text style={[styles.fieldLabel, styles.spacedTop]}>OpenAI Model</Text>
-              <View style={styles.chipRow}>
-                {MODEL_OPTIONS.map((model) => (
-                  <FilterChip
-                    key={model}
-                    label={model}
-                    selected={(aiSnapshot?.paid_model ?? openaiModel) === model}
-                    onPress={() => void handleSelectPaidModel(model)}
-                  />
-                ))}
-              </View>
-
-              <Text style={[styles.fieldLabel, styles.spacedTop]}>
-                OpenAI API Key Override (Secure Store)
-              </Text>
-              <TextInput
-                value={apiKeyInput}
-                onChangeText={setApiKeyInput}
-                style={styles.input}
-                placeholder={
-                  aiSnapshot?.has_paid_key ? "Key configured (paste to replace)" : "sk-..."
-                }
-                placeholderTextColor={colors.inkTertiary}
-                autoCapitalize="none"
-                autoCorrect={false}
-                secureTextEntry
-              />
-              <View style={styles.singleAction}>
-                <PrimaryButton
-                  label="Save OpenAI Key"
-                  onPress={() => void handleSavePaidKey()}
-                  variant="secondary"
-                  loading={savingAi}
-                />
-              </View>
-            </>
-          )}
-
+            ) : null}
+          </View>
           {aiStatus ? <Text style={styles.aiStatusText}>{aiStatus}</Text> : null}
-        </View>
+        </Surface>
 
         <Text style={styles.sectionHeader}>DEVELOPER SETTINGS</Text>
-        <View style={styles.cardPadded}>
-          <Text style={styles.fieldLabel}>Local Backend Base URL</Text>
+        <Surface elevation={1} style={styles.cardPadded}>
           <TextInput
+            mode="outlined"
+            label="Local Backend Base URL"
             value={urlInput}
             onChangeText={setUrlInput}
-            style={styles.input}
+            style={styles.paperInputNoTop}
             placeholder="http://localhost:3000"
-            placeholderTextColor={colors.inkTertiary}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
+            outlineColor={colors.borderStrong}
+            activeOutlineColor={colors.accent}
           />
           <Text style={styles.monoHint}>
-            USB adb reverse: http://localhost:3000 · Wi-Fi: http://192.168.x.x:3000
+            {`Auto-detected (${autoSourceLabel}): ${detectedBackendUrl}`}
+          </Text>
+          <Text style={styles.monoHint}>
+            {isManualBackendUrl
+              ? "Currently using a manual override."
+              : "Using automatic URL detection."}
           </Text>
 
           <View style={styles.buttonRow}>
@@ -463,6 +544,18 @@ export function SettingsScreen() {
             </View>
           </View>
 
+          {isManualBackendUrl ? (
+            <View style={styles.singleButtonTop}>
+              <PrimaryButton
+                label="Use Auto-Detected URL"
+                icon="auto-fix"
+                onPress={() => void handleUseAutoUrl()}
+                variant="tonal"
+                disabled={savingUrl}
+              />
+            </View>
+          ) : null}
+
           {testResult ? (
             <View
               style={[
@@ -473,14 +566,14 @@ export function SettingsScreen() {
               <Text
                 style={[
                   styles.resultText,
-                  { color: testResult.ok ? colors.accent : colors.danger }
+                  { color: testResult.ok ? colors.accentOnSoft : colors.danger }
                 ]}
               >
                 {testResult.message}
               </Text>
             </View>
           ) : null}
-        </View>
+        </Surface>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -505,11 +598,9 @@ const styles = StyleSheet.create({
   },
   cardPadded: {
     marginHorizontal: spacing.md,
-    padding: spacing.md,
+    padding: spacing.md + 2,
     backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border
+    borderRadius: radii.lg
   },
   rowBetween: {
     flexDirection: "row",
@@ -520,19 +611,78 @@ const styles = StyleSheet.create({
   rowTitle: {
     ...typography.rowTitle
   },
-  qrBox: {
-    marginTop: spacing.md,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border
+  guideDesc: {
+    ...typography.bodySmall,
+    marginTop: spacing.xs
   },
-  qrImage: {
-    width: 220,
-    height: 220
+  singleButtonTop: {
+    marginTop: spacing.sm + 4
+  },
+  pairingCodeCard: {
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: colors.accentSoft,
+    alignItems: "center"
+  },
+  pairingEyebrow: {
+    ...typography.label,
+    fontSize: 11,
+    letterSpacing: 0.7,
+    color: colors.accentOnSoft
+  },
+  pairingCodeValue: {
+    fontSize: 32,
+    lineHeight: 40,
+    fontWeight: "700",
+    fontFamily: "monospace",
+    letterSpacing: 4,
+    color: colors.ink,
+    marginTop: spacing.xs
+  },
+  copyCodeWrap: {
+    marginTop: spacing.sm + 2,
+    alignSelf: "stretch"
+  },
+  waitingHint: {
+    ...typography.bodySmall,
+    fontSize: 12,
+    color: colors.accentOnSoft,
+    marginTop: spacing.sm
+  },
+  stepsBox: {
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceLow,
+    gap: 6
+  },
+  stepsTitle: {
+    ...typography.label,
+    color: colors.ink,
+    marginBottom: 2
+  },
+  stepLine: {
+    ...typography.bodySmall,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.inkSecondary
+  },
+  connectedNote: {
+    marginTop: spacing.md,
+    padding: spacing.sm + 4,
+    borderRadius: radii.md,
+    backgroundColor: colors.accentSoft
+  },
+  connectedNoteText: {
+    ...typography.bodySmall,
+    color: colors.accentOnSoft,
+    fontWeight: "600"
+  },
+  errorText: {
+    ...typography.bodySmall,
+    color: colors.danger,
+    marginTop: spacing.sm
   },
   buttonRow: {
     flexDirection: "row",
@@ -550,19 +700,12 @@ const styles = StyleSheet.create({
     color: colors.ink,
     marginBottom: spacing.xs + 2
   },
-  spacedTop: {
-    marginTop: spacing.md
+  paperInput: {
+    marginTop: spacing.md,
+    backgroundColor: colors.surface
   },
-  input: {
-    minHeight: touchTargetMin,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.canvas,
-    color: colors.ink,
-    fontSize: 15,
-    fontFamily: "monospace"
+  paperInputNoTop: {
+    backgroundColor: colors.surface
   },
   monoHint: {
     ...typography.mono,
@@ -573,10 +716,6 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontWeight: "600",
     marginTop: spacing.sm + 4
-  },
-  singleAction: {
-    marginTop: spacing.sm + 4,
-    alignSelf: "flex-start"
   },
   resultBanner: {
     marginTop: spacing.md,

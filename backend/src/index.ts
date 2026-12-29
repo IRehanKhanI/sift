@@ -2,30 +2,30 @@ import { loadConfig } from "./config";
 import { createSqliteRepositories } from "./repositories/sqlite/connection";
 import { createApp } from "./server";
 import { BaileysWhatsAppService } from "./services/baileysService";
+import { GeminiSlipParser } from "./services/geminiSlipParser";
 import { IngestionService } from "./services/ingestionService";
-import { SwitchableClassifier } from "./services/switchableClassifier";
 
 const config = loadConfig();
 const repos = createSqliteRepositories(config.dbPath);
-const classifier = new SwitchableClassifier(config);
+const parser = new GeminiSlipParser(config);
 
 const ingestionService = new IngestionService(
   repos,
-  classifier,
+  parser,
   config.uploadsDir,
   config.correlationWindowMs
 );
 
 const whatsapp = new BaileysWhatsAppService(config.baileysAuthDir, repos, ingestionService);
-const { app } = createApp(config, repos, classifier, whatsapp);
+const { app } = createApp(config, repos, parser, whatsapp);
 
 const server = app.listen(config.port, config.host, () => {
-  const ai = classifier.getSnapshot();
+  const ai = parser.getSettings();
   console.log(`Sift backend listening on http://${config.host}:${config.port}`);
   console.log(`SQLite DB: ${config.dbPath}`);
   console.log(`Uploads dir: ${config.uploadsDir}`);
   console.log(`Baileys auth dir: ${config.baileysAuthDir}`);
-  console.log(`AI mode: ${ai.provider} (${ai.active_model})`);
+  console.log(`Gemini model: ${ai.model} (key: ${ai.api_key_source})`);
 });
 
 void whatsapp.start().catch((error) => {

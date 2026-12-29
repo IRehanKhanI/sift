@@ -6,10 +6,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View
 } from "react-native";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import { Divider, IconButton, Surface, Text } from "react-native-paper";
+import { colors, radii, spacing, typography } from "../theme/tokens";
 
 interface ModalSheetProps {
   visible: boolean;
@@ -31,26 +31,30 @@ export function ModalSheet({ visible, title, onClose, children }: ModalSheetProp
         style={styles.backdrop}
         behavior={Platform.OS === "android" ? "height" : "padding"}
       >
-        <Pressable style={[StyleSheet.absoluteFill, styles.scrim]} onPress={onClose} accessibilityLabel="Close dialog" />
-        <View style={styles.sheet}>
+        <Pressable
+          style={[StyleSheet.absoluteFill, styles.scrim]}
+          onPress={onClose}
+          accessibilityLabel="Close dialog"
+        />
+        <Surface elevation={4} style={styles.sheet}>
+          <View style={styles.handleWrap}>
+            <View style={styles.handle} />
+          </View>
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
-            <Pressable
+            <IconButton
+              icon="close"
+              size={22}
+              iconColor={colors.inkSecondary}
               onPress={onClose}
-              accessibilityRole="button"
               accessibilityLabel="Close"
-              style={({ pressed }) => [styles.closeButton, pressed && styles.closePressed]}
-            >
-              <Text style={styles.closeText}>Close</Text>
-            </Pressable>
+            />
           </View>
-          <ScrollView
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled"
-          >
+          <Divider style={styles.divider} />
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
-        </View>
+        </Surface>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -66,40 +70,38 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.lg,
-    borderTopRightRadius: radii.lg,
-    maxHeight: "88%",
-    borderTopWidth: 1,
-    borderColor: colors.border
+    borderTopLeftRadius: radii.xl,
+    borderTopRightRadius: radii.xl,
+    maxHeight: "88%"
+  },
+  handleWrap: {
+    alignItems: "center",
+    paddingTop: spacing.sm + 2,
+    paddingBottom: spacing.xs
+  },
+  handle: {
+    width: 36,
+    height: 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.borderStrong
   },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
+    paddingLeft: spacing.md + 4,
+    paddingRight: spacing.xs,
+    paddingBottom: spacing.xs
   },
   title: {
     ...typography.rowTitle,
-    fontSize: 18
+    fontSize: 19
   },
-  closeButton: {
-    minHeight: touchTargetMin,
-    paddingHorizontal: spacing.sm,
-    justifyContent: "center"
-  },
-  closePressed: {
-    opacity: 0.6
-  },
-  closeText: {
-    ...typography.label,
-    fontSize: 14,
-    color: colors.accent
+  divider: {
+    backgroundColor: colors.border
   },
   content: {
-    padding: spacing.md,
+    padding: spacing.md + 4,
     paddingBottom: spacing.xl
   }
 });

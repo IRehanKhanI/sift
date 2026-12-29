@@ -28,6 +28,25 @@ export interface UpdateContactInput {
   is_active?: boolean;
 }
 
+export interface UpsertWhatsAppContactInput {
+  jid: string;
+  phone_number: string;
+  name?: string | null;
+  notify_name?: string | null;
+}
+
+export interface WhatsAppContact {
+  jid: string;
+  phone_number: string;
+  name: string | null;
+  notify_name: string | null;
+  updated_at: string;
+}
+
+export interface WhatsAppContactWithAllowed extends WhatsAppContact {
+  is_allowed: boolean;
+}
+
 export interface Category {
   id: number;
   name: string;
@@ -48,9 +67,28 @@ export interface UpdateCategoryInput {
   is_active?: boolean;
 }
 
+export interface ParsedSlipEntry {
+  raw_text: string;
+  category: string;
+  cost: number;
+  needs_review: boolean;
+}
+
+export interface ParsedSlip {
+  slip_ref: string | null;
+  slip_date: string | null;
+  slip_printed_or_circled_total: number | null;
+  entries: ParsedSlipEntry[];
+}
+
+export interface SlipParseResult {
+  slips: ParsedSlip[];
+}
+
 export interface ImageCacheEntry {
   sha256_hash: string;
   assigned_categories: string[];
+  parsed_payload: SlipParseResult | null;
   created_at: string;
 }
 
@@ -83,40 +121,99 @@ export interface CreateIngestedItemInput {
   status: ItemStatus;
 }
 
+export interface CreateSlipEntryInput {
+  item_id: number;
+  category_id: number;
+  slip_ref: string | null;
+  slip_date: string | null;
+  raw_text: string;
+  cost: number;
+  needs_review: boolean;
+  slip_printed_or_circled_total: number | null;
+}
+
+export interface SlipEntryRecord {
+  id: number;
+  item_id: number;
+  category_id: number;
+  category_name: string;
+  slip_ref: string | null;
+  slip_date: string | null;
+  raw_text: string;
+  cost: number;
+  needs_review: boolean;
+  slip_printed_or_circled_total: number | null;
+  created_at: string;
+}
+
+export interface SlipEntryWithItemMeta extends SlipEntryRecord {
+  contact_id: number;
+  contact_display_name: string;
+  sender_phone: string | null;
+  item_type: ItemType;
+  text_content: string | null;
+  image_url: string | null;
+  received_at: string;
+  categories: string[];
+}
+
 export interface IngestedItemWithMeta extends IngestedItem {
   contact_display_name: string;
   contact_whatsapp_name: string;
   image_url: string | null;
   categories: string[];
+  raw_text: string | null;
+  slip_ref: string | null;
+  slip_date: string | null;
+  cost: number;
+  needs_review: boolean;
+  entry_count: number;
+  entries: SlipEntryRecord[];
 }
 
 export interface CategoryCountRow {
   category_id: number;
   category_name: string;
   category_description: string;
-  count: number;
+  entry_count: number;
+  total_cost: number;
+  needs_review_count: number;
+}
+
+export interface ReportGrandTotal {
+  entry_count: number;
+  total_cost: number;
+  needs_review_count: number;
 }
 
 export interface ReportFilter {
   start_date?: string;
   end_date?: string;
   contact_id?: number;
+  slip_date?: string;
+  needs_review?: boolean;
 }
 
 export interface InAllCategoriesFilter {
   start_date?: string;
   end_date?: string;
+  contact_id?: number;
+  slip_date?: string;
+  needs_review?: boolean;
 }
 
 export interface CategoryItemsFilter {
   start_date?: string;
   end_date?: string;
   contact_id?: number;
+  slip_date?: string;
+  needs_review?: boolean;
 }
 
 export interface ClassifiedItemResult {
   item: IngestedItemWithMeta;
   matched_categories: string[];
+  extracted_entries: SlipEntryRecord[];
   cache_hit: boolean;
   correlated_context_used: boolean;
   deduplicated?: boolean;

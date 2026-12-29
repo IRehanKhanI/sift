@@ -1,55 +1,61 @@
 import React from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import { StyleSheet } from "react-native";
+import { Chip } from "react-native-paper";
+import { colors, radii } from "../theme/tokens";
 
 interface FilterChipProps {
   label: string;
   selected: boolean;
   onPress: () => void;
+  tone?: "default" | "amber";
 }
 
-export function FilterChip({ label, selected, onPress }: FilterChipProps) {
+export function FilterChip({ label, selected, onPress, tone = "default" }: FilterChipProps) {
+  const isAmber = tone === "amber";
+
+  const backgroundColor = selected
+    ? isAmber
+      ? colors.amberSoft
+      : colors.accentSoft
+    : colors.surface;
+
+  const borderColor = selected
+    ? backgroundColor
+    : isAmber
+      ? colors.amberBorder
+      : colors.borderStrong;
+
+  const textColor = selected
+    ? isAmber
+      ? colors.amberOnSoft
+      : colors.accentOnSoft
+    : isAmber
+      ? colors.amber
+      : colors.ink;
+
   return (
-    <Pressable
+    <Chip
+      mode={selected ? "flat" : "outlined"}
+      selected={selected}
       onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      android_ripple={{ color: "rgba(15, 92, 77, 0.14)" }}
-      style={({ pressed }) => [
-        styles.chip,
-        selected && styles.chipSelected,
-        pressed && !selected && styles.chipPressed
-      ]}
+      selectedColor={textColor}
+      showSelectedCheck
+      style={[styles.chip, { backgroundColor, borderColor }]}
+      textStyle={[styles.label, { color: textColor }]}
     >
-      <Text style={[styles.label, selected && styles.labelSelected]}>{label}</Text>
-    </Pressable>
+      {label}
+    </Chip>
   );
 }
 
 const styles = StyleSheet.create({
   chip: {
-    minHeight: touchTargetMin - 8,
-    paddingHorizontal: spacing.md - 2,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
+    minHeight: 40,
+    borderRadius: radii.sm,
     justifyContent: "center"
   },
-  chipSelected: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent
-  },
-  chipPressed: {
-    backgroundColor: colors.surfacePressed
-  },
   label: {
-    ...typography.label,
     fontSize: 13,
-    color: colors.ink
-  },
-  labelSelected: {
-    color: colors.onAccent
+    fontWeight: "600"
   }
 });

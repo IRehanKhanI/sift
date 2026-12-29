@@ -1,16 +1,7 @@
 import React, { useState } from "react";
-import {
-  Alert,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View
-} from "react-native";
+import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Surface, Switch, Text, TextInput } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { siftApi } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
@@ -19,14 +10,19 @@ import { LoadingRows } from "../components/LoadingRows";
 import { ModalSheet } from "../components/ModalSheet";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { ScreenHeader } from "../components/ScreenHeader";
-import { DEMO_CATEGORIES } from "../data/staticDemoData";
 import { useSiftStore } from "../store/useSiftStore";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import {
+  colors,
+  getCategoryAccentColor,
+  radii,
+  spacing,
+  touchTargetMin,
+  typography
+} from "../theme/tokens";
 import type { Category } from "../types";
 
 export function CategoriesScreen() {
   const backendUrl = useSiftStore((s) => s.backendUrl);
-  const staticMode = useSiftStore((s) => s.staticMode);
   const queryClient = useQueryClient();
 
   const [sheetVisible, setSheetVisible] = useState(false);
@@ -37,8 +33,7 @@ export function CategoriesScreen() {
 
   const categoriesQuery = useQuery({
     queryKey: ["categories", backendUrl],
-    queryFn: () => siftApi.listCategories(backendUrl),
-    enabled: !staticMode
+    queryFn: () => siftApi.listCategories(backendUrl)
   });
 
   const invalidate = () => {
@@ -110,7 +105,7 @@ export function CategoriesScreen() {
   const confirmDelete = (category: Category) => {
     Alert.alert(
       "Delete category?",
-      `Removing "${category.name}" also removes its count mappings.`,
+      `Removing "${category.name}" also removes its tally mappings.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -122,39 +117,51 @@ export function CategoriesScreen() {
     );
   };
 
-  const renderCategory = ({ item }: { item: Category }) => (
-    <Pressable
-      onPress={() => openEdit(item)}
-      android_ripple={{ color: "rgba(23, 24, 26, 0.06)" }}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-    >
-      <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, !item.is_active && styles.rowTitleMuted]}>
-          {item.name}
-        </Text>
-        <Text style={styles.rowSub} numberOfLines={2}>
-          {item.description || "No description provided."}
-        </Text>
-      </View>
-      <Switch
-        value={item.is_active}
-        onValueChange={(value) => toggleMutation.mutate({ id: item.id, isActive: value })}
-        trackColor={{ false: colors.borderStrong, true: colors.accent }}
-        thumbColor={colors.surface}
-        accessibilityLabel={`Toggle ${item.name} active state`}
-      />
-    </Pressable>
-  );
+  const displayedCategories = categoriesQuery.data?.categories ?? [];
+
+  const renderCategory = ({ item }: { item: Category }) => {
+    const dotColor = getCategoryAccentColor(item.name);
+    return (
+      <Surface elevation={1} style={styles.cardSurface}>
+        <Pressable
+          onPress={() => openEdit(item)}
+          android_ripple={{ color: "rgba(11, 93, 75, 0.08)" }}
+          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+        >
+          <View
+            style={[
+              styles.dotBadge,
+              { backgroundColor: item.is_active ? dotColor : colors.borderStrong }
+            ]}
+          />
+          <View style={styles.rowBody}>
+            <Text style={[styles.rowTitle, !item.is_active && styles.rowTitleMuted]}>
+              {item.name}
+            </Text>
+            <Text style={styles.rowSub} numberOfLines={2}>
+              {item.description || "No description provided."}
+            </Text>
+          </View>
+          <Switch
+            value={item.is_active}
+            onValueChange={(value) => toggleMutation.mutate({ id: item.id, isActive: value })}
+            color={colors.accent}
+            accessibilityLabel={`Toggle ${item.name} active state`}
+          />
+        </Pressable>
+      </Surface>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <ScreenHeader
         title="Categories"
-        subtitle="Auto-created and reused by AI as messages arrive"
-        rightSlot={<PrimaryButton label="Add" onPress={openCreate} variant="primary" />}
+        subtitle="Guides Gemini handwritten slip parsing"
+        rightSlot={<PrimaryButton label="Add" icon="plus" onPress={openCreate} variant="tonal" />}
       />
 
-      {!staticMode && categoriesQuery.isError ? (
+      {categoriesQuery.isError ? (
         <ErrorBanner
           title="Could not load categories"
           message={`Unable to reach ${backendUrl}.`}
@@ -162,13 +169,13 @@ export function CategoriesScreen() {
         />
       ) : null}
 
-      {!staticMode && categoriesQuery.isLoading ? (
+      {categoriesQuery.isLoading ? (
         <View style={styles.loadingWrap}>
           <LoadingRows count={4} />
         </View>
       ) : (
         <FlatList
-          data={staticMode ? DEMO_CATEGORIES : categoriesQuery.data?.categories ?? []}
+          data={displayedCategories}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderCategory}
           contentContainerStyle={styles.listContent}
@@ -183,8 +190,8 @@ export function CategoriesScreen() {
           ListEmptyComponent={
             <EmptyState
               title="No categories yet"
-              message="Categories are created automatically by AI when the first message or image arrives, and reused on future items."
-              actionLabel="Add manually"
+              message="Add categories with descriptions so Gemini can classify every slip entry."
+              actionLabel="Add Category"
               onAction={openCreate}
             />
           }
@@ -196,24 +203,28 @@ export function CategoriesScreen() {
         title={editing ? "Edit category" : "New category"}
         onClose={() => setSheetVisible(false)}
       >
-        <Text style={styles.fieldLabel}>Category Name</Text>
         <TextInput
+          mode="outlined"
+          label="Category Name"
           value={name}
           onChangeText={setName}
-          style={styles.input}
-          placeholder="Receipts & Invoices"
-          placeholderTextColor={colors.inkTertiary}
+          style={styles.paperInput}
+          placeholder="Single Digit"
+          outlineColor={colors.borderStrong}
+          activeOutlineColor={colors.accent}
         />
 
-        <Text style={styles.fieldLabel}>Classification Description</Text>
         <TextInput
+          mode="outlined"
+          label="Classification Description"
           value={description}
           onChangeText={setDescription}
-          style={[styles.input, styles.multiline]}
-          placeholder="Describe what belongs in this category."
-          placeholderTextColor={colors.inkTertiary}
+          style={[styles.paperInput, styles.multiline]}
+          placeholder="Describe examples that belong in this category."
           multiline
-          textAlignVertical="top"
+          numberOfLines={3}
+          outlineColor={colors.borderStrong}
+          activeOutlineColor={colors.accent}
         />
 
         {formError ? <Text style={styles.formError}>{formError}</Text> : null}
@@ -250,22 +261,27 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     gap: spacing.sm
   },
+  cardSurface: {
+    marginHorizontal: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: colors.surface,
+    overflow: "hidden"
+  },
   row: {
     minHeight: touchTargetMin + 24,
-    marginHorizontal: spacing.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing.md
+    gap: spacing.sm + 4
   },
   rowPressed: {
-    backgroundColor: colors.surfacePressed
+    backgroundColor: colors.surfaceLow
+  },
+  dotBadge: {
+    width: 12,
+    height: 12,
+    borderRadius: radii.pill
   },
   rowBody: {
     flex: 1
@@ -280,25 +296,12 @@ const styles = StyleSheet.create({
     ...typography.bodySmall,
     marginTop: 2
   },
-  fieldLabel: {
-    ...typography.label,
+  paperInput: {
     marginTop: spacing.md,
-    marginBottom: spacing.xs + 2,
-    color: colors.ink
-  },
-  input: {
-    minHeight: touchTargetMin,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.canvas,
-    color: colors.ink,
-    fontSize: 15
+    backgroundColor: colors.surface
   },
   multiline: {
-    minHeight: 96,
-    paddingVertical: spacing.sm + 4
+    minHeight: 96
   },
   formError: {
     ...typography.bodySmall,

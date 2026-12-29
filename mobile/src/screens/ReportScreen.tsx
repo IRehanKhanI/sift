@@ -7,39 +7,51 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   UIManager,
   View
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Button,
+  Chip,
+  Divider,
+  IconButton,
+  Searchbar,
+  SegmentedButtons,
+  Surface,
+  Text
+} from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { siftApi } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorBanner } from "../components/ErrorBanner";
-import { FilterChip } from "../components/FilterChip";
+import { FilterSheet } from "../components/FilterSheet";
 import { ImagePreviewModal } from "../components/ImagePreviewModal";
 import { LoadingRows } from "../components/LoadingRows";
 import { PrimaryButton } from "../components/PrimaryButton";
 import { ScreenHeader } from "../components/ScreenHeader";
+import { SetupGuideCard } from "../components/SetupGuideCard";
 import { StatusPill } from "../components/StatusPill";
-import {
-  DEMO_CONTACTS,
-  DEMO_ITEMS,
-  getDemoReportData,
-  searchDemoItems
-} from "../data/staticDemoData";
 import { useSiftStore } from "../store/useSiftStore";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import {
+  colors,
+  getCategoryAccentColor,
+  radii,
+  spacing,
+  touchTargetMin,
+  typography
+} from "../theme/tokens";
 import type { DateRangePreset, IngestedItemWithMeta } from "../types";
 import {
   buildTextSummary,
+  formatCost,
   formatItemTypeLabel,
   formatShortTimestamp,
+  formatSlipDateLabel,
   getDateRangeBounds
 } from "../utils/format";
 import { resolveImageUrl } from "../utils/image";
@@ -57,23 +69,22 @@ export type ReportStackParamList = {
   Settings: undefined;
 };
 
-const DATE_PRESETS: Array<{ value: DateRangePreset; label: string }> = [
-  { value: "today", label: "Today" },
-  { value: "week", label: "This Week" },
-  { value: "all", label: "All Time" }
-];
-
 export function ReportScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ReportStackParamList>>();
   const backendUrl = useSiftStore((s) => s.backendUrl);
-  const staticMode = useSiftStore((s) => s.staticMode);
-  const setStaticMode = useSiftStore((s) => s.setStaticMode);
+  const guideDismissed = useSiftStore((s) => s.guideDismissed);
+  const setGuideDismissed = useSiftStore((s) => s.setGuideDismissed);
   const datePreset = useSiftStore((s) => s.datePreset);
   const selectedContactId = useSiftStore((s) => s.selectedContactId);
+  const selectedSlipDate = useSiftStore((s) => s.selectedSlipDate);
+  const needsReviewOnly = useSiftStore((s) => s.needsReviewOnly);
   const setDatePreset = useSiftStore((s) => s.setDatePreset);
   const setSelectedContactId = useSiftStore((s) => s.setSelectedContactId);
+  const setSelectedSlipDate = useSiftStore((s) => s.setSelectedSlipDate);
+  const setNeedsReviewOnly = useSiftStore((s) => s.setNeedsReviewOnly);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterSheetVisible, setFilterSheetVisible] = useState(false);
   const [inAllExpanded, setInAllExpanded] = useState(false);
   const [copiedBanner, setCopiedBanner] = useState(false);
   const [previewItem, setPreviewItem] = useState<IngestedItemWithMeta | null>(null);
@@ -82,79 +93,97 @@ export function ReportScreen() {
   const isSearching = trimmedSearch.length > 0;
   const bounds = useMemo(() => getDateRangeBounds(datePreset), [datePreset]);
 
+  const sharedFilters = useMemo(
+    () => ({
+      ...bounds,
+      contact_id: selectedContactId,
+      slip_date: selectedSlipDate,
+      needs_review: needsReviewOnly
+    }),
+    [bounds, selectedContactId, selectedSlipDate, needsReviewOnly]
+  );
+
   const healthQuery = useQuery({
     queryKey: ["health", backendUrl],
     queryFn: () => siftApi.getHealth(backendUrl),
     retry: 1,
-    enabled: !staticMode
+    staleTime: 0,
+    refetchInterval: 8000
   });
 
   const contactsQuery = useQuery({
     queryKey: ["contacts", backendUrl],
     queryFn: () => siftApi.listContacts(backendUrl),
-    retry: 1,
-    enabled: !staticMode
+    retry: 1
   });
 
   const countsQuery = useQuery({
-    queryKey: ["report-counts", backendUrl, datePreset, selectedContactId],
-    queryFn: () =>
-      siftApi.getCounts(backendUrl, {
-        ...bounds,
-        contact_id: selectedContactId
-      }),
+    queryKey: [
+      "report-counts",
+      backendUrl,
+      datePreset,
+      selectedContactId,
+      selectedSlipDate,
+      needsReviewOnly
+    ],
+    queryFn: () => siftApi.getCounts(backendUrl, sharedFilters),
     retry: 1,
-    enabled: !staticMode
+    staleTime: 0,
+    refetchInterval: 8000
   });
 
   const inAllQuery = useQuery({
-    queryKey: ["report-in-all", backendUrl, datePreset],
-    queryFn: () => siftApi.getInAllCategories(backendUrl, bounds),
+    queryKey: [
+      "report-in-all",
+      backendUrl,
+      datePreset,
+      selectedContactId,
+      selectedSlipDate,
+      needsReviewOnly
+    ],
+    queryFn: () => siftApi.getInAllCategories(backendUrl, sharedFilters),
     retry: 1,
-    enabled: !staticMode
+    staleTime: 0,
+    refetchInterval: 10000
   });
 
   const allItemsQuery = useQuery({
-    queryKey: ["report-all-items", backendUrl, datePreset, selectedContactId],
-    queryFn: () =>
-      siftApi.getAllReportItems(backendUrl, {
-        ...bounds,
-        contact_id: selectedContactId
-      }),
+    queryKey: [
+      "report-all-items",
+      backendUrl,
+      datePreset,
+      selectedContactId,
+      selectedSlipDate,
+      needsReviewOnly
+    ],
+    queryFn: () => siftApi.getAllReportItems(backendUrl, sharedFilters),
     retry: 1,
-    enabled: !staticMode
+    staleTime: 0,
+    refetchInterval: 10000
   });
 
   const searchRemoteQuery = useQuery({
-    queryKey: ["report-search", backendUrl, trimmedSearch, datePreset, selectedContactId],
-    queryFn: () =>
-      siftApi.searchReportItems(backendUrl, trimmedSearch, {
-        ...bounds,
-        contact_id: selectedContactId
-      }),
+    queryKey: [
+      "report-search",
+      backendUrl,
+      trimmedSearch,
+      datePreset,
+      selectedContactId,
+      selectedSlipDate,
+      needsReviewOnly
+    ],
+    queryFn: () => siftApi.searchReportItems(backendUrl, trimmedSearch, sharedFilters),
     retry: 1,
-    enabled: !staticMode && isSearching
+    enabled: isSearching
   });
 
-  const demoData = useMemo(
-    () => getDemoReportData(datePreset, selectedContactId),
-    [datePreset, selectedContactId]
-  );
-
-  const demoSearchResults = useMemo(
-    () => (staticMode && isSearching ? searchDemoItems(trimmedSearch, datePreset, selectedContactId) : []),
-    [staticMode, isSearching, trimmedSearch, datePreset, selectedContactId]
-  );
-
   const isRefreshing =
-    !staticMode &&
-    (healthQuery.isRefetching ||
-      countsQuery.isRefetching ||
-      inAllQuery.isRefetching ||
-      allItemsQuery.isRefetching);
+    healthQuery.isRefetching ||
+    countsQuery.isRefetching ||
+    inAllQuery.isRefetching ||
+    allItemsQuery.isRefetching;
 
   const handleRefresh = useCallback(() => {
-    if (staticMode) return;
     void healthQuery.refetch();
     void contactsQuery.refetch();
     void countsQuery.refetch();
@@ -163,53 +192,82 @@ export function ReportScreen() {
     if (isSearching) {
       void searchRemoteQuery.refetch();
     }
-  }, [staticMode, isSearching, healthQuery, contactsQuery, countsQuery, inAllQuery, allItemsQuery, searchRemoteQuery]);
+  }, [
+    isSearching,
+    healthQuery,
+    contactsQuery,
+    countsQuery,
+    inAllQuery,
+    allItemsQuery,
+    searchRemoteQuery
+  ]);
 
   const activeContacts = useMemo(() => {
-    if (staticMode) {
-      return DEMO_CONTACTS;
-    }
     return (contactsQuery.data?.contacts ?? []).filter((contact) => contact.is_active);
-  }, [staticMode, contactsQuery.data]);
+  }, [contactsQuery.data]);
 
   const selectedContactLabel = useMemo(() => {
-    if (selectedContactId === null) {
-      return "All contacts";
-    }
-    const found = activeContacts.find((c) => c.id === selectedContactId);
-    return found?.display_name ?? "Selected contact";
+    if (selectedContactId === null) return "All contacts";
+    return activeContacts.find((c) => c.id === selectedContactId)?.display_name ?? "Contact";
   }, [activeContacts, selectedContactId]);
 
-  const counts = staticMode ? demoData.counts : countsQuery.data?.counts ?? [];
+  const counts = countsQuery.data?.counts ?? [];
+  const grandTotal = countsQuery.data?.grand_total ?? {
+    entry_count: 0,
+    total_cost: 0,
+    needs_review_count: 0
+  };
+  const availableSlipDates = countsQuery.data?.available_slip_dates ?? [];
   const activeCategoryTotal = counts.length;
-  const inAllItems = staticMode ? demoData.inAllItems : inAllQuery.data?.items ?? [];
-  const inAllCount = staticMode ? demoData.inAllItems.length : inAllQuery.data?.count ?? 0;
-  const todayCount = staticMode ? demoData.todayCount : healthQuery.data?.today_count ?? 0;
-  const totalCount = staticMode ? demoData.totalCount : healthQuery.data?.item_count ?? 0;
+  const inAllItems = inAllQuery.data?.items ?? [];
+  const inAllCount = inAllQuery.data?.count ?? 0;
+  const todayCount = healthQuery.data?.today_count ?? 0;
+  const totalProcessedItems = healthQuery.data?.item_count ?? 0;
 
   const photoItems = useMemo(() => {
-    const source = staticMode ? DEMO_ITEMS : allItemsQuery.data?.items ?? [];
-    const contactFiltered =
-      selectedContactId === null
-        ? source
-        : source.filter((item) => item.contact_id === selectedContactId);
-    return contactFiltered.filter((item) => Boolean(item.local_image || item.image_url));
-  }, [staticMode, allItemsQuery.data, selectedContactId]);
+    const source = allItemsQuery.data?.items ?? [];
+    return source.filter((item) => Boolean(item.image_url));
+  }, [allItemsQuery.data]);
 
-  const searchResults = staticMode ? demoSearchResults : searchRemoteQuery.data?.items ?? [];
+  const searchResults = searchRemoteQuery.data?.items ?? [];
+
+  const activeFilterCount =
+    (selectedContactId !== null ? 1 : 0) +
+    (selectedSlipDate !== null ? 1 : 0) +
+    (needsReviewOnly ? 1 : 0);
+
+  const resetAllFilters = () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setDatePreset("today");
+    setSelectedContactId(null);
+    setSelectedSlipDate(null);
+    setNeedsReviewOnly(false);
+  };
 
   const handleCopySummary = useCallback(() => {
     const summary = buildTextSummary({
       preset: datePreset,
       contactLabel: selectedContactLabel,
+      slipDateLabel: selectedSlipDate ? formatSlipDateLabel(selectedSlipDate) : null,
+      needsReviewOnly,
       counts,
+      grandTotal,
       inAllCount,
       todayCount
     });
     void Clipboard.setStringAsync(summary);
     setCopiedBanner(true);
     setTimeout(() => setCopiedBanner(false), 2200);
-  }, [datePreset, selectedContactLabel, counts, inAllCount, todayCount]);
+  }, [
+    datePreset,
+    selectedContactLabel,
+    selectedSlipDate,
+    needsReviewOnly,
+    counts,
+    grandTotal,
+    inAllCount,
+    todayCount
+  ]);
 
   const toggleInAll = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -221,25 +279,30 @@ export function ReportScreen() {
     setDatePreset(preset);
   };
 
-  const handleToggleDemo = async () => {
+  const handleOpenContactsTab = useCallback(() => {
+    const parentNav = navigation.getParent<{ navigate: (name: string) => void }>();
+    parentNav?.navigate("Contacts");
+  }, [navigation]);
+
+  const handleDismissGuide = useCallback(() => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setSelectedContactId(null);
-    await setStaticMode(!staticMode);
-  };
+    void setGuideDismissed(true);
+  }, [setGuideDismissed]);
 
   const serverOnline = healthQuery.isSuccess;
   const whatsappState = healthQuery.data?.whatsapp_state ?? "disconnected";
-  const whatsappPill = staticMode
-    ? { label: "Sample Notes Loaded", tone: "active" as const }
-    : !serverOnline
-      ? { label: "Server Offline", tone: "error" as const }
-      : whatsappState === "connected"
-        ? { label: "WhatsApp Connected", tone: "active" as const }
-        : whatsappState === "qr_ready"
-          ? { label: "Scan QR in Settings", tone: "warning" as const }
-          : whatsappState === "connecting"
-            ? { label: "WhatsApp Connecting", tone: "warning" as const }
-            : { label: "WhatsApp Disconnected", tone: "error" as const };
+  const whatsappConnected = serverOnline && whatsappState === "connected";
+  const heroStatusLabel = !serverOnline
+    ? "Server Offline"
+    : whatsappState === "connected"
+      ? "WhatsApp Live"
+      : whatsappState === "awaiting_pairing_code"
+        ? "Pairing Required"
+        : whatsappState === "connecting"
+          ? "Connecting..."
+          : "Link in Settings";
+
+  const showSetupGuide = !guideDismissed && !isSearching;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -258,207 +321,354 @@ export function ReportScreen() {
       >
         <ScreenHeader
           title="Sift"
-          subtitle={
-            staticMode
-              ? "Static preview with handwritten notes"
-              : "Live tally from linked WhatsApp"
-          }
+          subtitle="Exact slip count ledger"
           rightSlot={
-            <View style={styles.headerActions}>
-              <Pressable
-                onPress={() => void handleToggleDemo()}
-                accessibilityRole="button"
-                accessibilityLabel={staticMode ? "Exit static preview mode" : "Enable static preview mode"}
-                style={({ pressed }) => [
-                  styles.modeToggle,
-                  staticMode && styles.modeToggleActive,
-                  pressed && styles.modeTogglePressed
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={staticMode ? "note-check-outline" : "note-text-outline"}
-                  size={16}
-                  color={staticMode ? colors.onAccent : colors.ink}
-                />
-                <Text
-                  style={[
-                    styles.modeToggleText,
-                    staticMode && styles.modeToggleTextActive
-                  ]}
-                >
-                  {staticMode ? "Demo On" : "Demo"}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => navigation.navigate("Settings")}
-                accessibilityRole="button"
-                accessibilityLabel="Open Settings"
-                android_ripple={{ color: "rgba(23, 24, 26, 0.1)", borderless: true }}
-                style={({ pressed }) => [styles.gearButton, pressed && styles.gearPressed]}
-              >
-                <MaterialCommunityIcons name="cog-outline" size={22} color={colors.ink} />
-              </Pressable>
-            </View>
+            <IconButton
+              icon="cog-outline"
+              size={24}
+              iconColor={colors.ink}
+              containerColor={colors.surfaceLow}
+              onPress={() => navigation.navigate("Settings")}
+              accessibilityLabel="Open Settings"
+            />
           }
         />
 
-        <View style={styles.searchBoxWrap}>
-          <View style={styles.searchBox}>
-            <MaterialCommunityIcons name="magnify" size={20} color={colors.inkTertiary} />
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              style={styles.searchInput}
-              placeholder="Search notes, invoice #, sender, or category"
-              placeholderTextColor={colors.inkTertiary}
-              returnKeyType="search"
-              autoCorrect={false}
+        <Surface elevation={2} style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <StatusPill
+              label={heroStatusLabel}
+              tone={
+                whatsappConnected
+                  ? "inverted"
+                  : !serverOnline
+                    ? "error"
+                    : "warning"
+              }
             />
-            {isSearching ? (
+            {grandTotal.needs_review_count > 0 ? (
               <Pressable
-                onPress={() => setSearchQuery("")}
+                onPress={() => setNeedsReviewOnly(!needsReviewOnly)}
                 accessibilityRole="button"
-                accessibilityLabel="Clear search"
-                style={({ pressed }) => [styles.clearBtn, pressed && styles.gearPressed]}
+                accessibilityLabel="Filter by entries needing review"
+                style={({ pressed }) => [
+                  styles.heroReviewPill,
+                  pressed && styles.pressedFade
+                ]}
               >
-                <MaterialCommunityIcons name="close-circle" size={19} color={colors.inkTertiary} />
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={14}
+                  color={colors.amberOnSoft}
+                />
+                <Text style={styles.heroReviewText}>
+                  {`${grandTotal.needs_review_count} Review`}
+                </Text>
               </Pressable>
             ) : null}
           </View>
+
+          <View style={styles.heroMainRow}>
+            <View style={styles.heroCostBlock}>
+              <Text style={styles.heroLabel}>TOTAL COST</Text>
+              <Text style={styles.heroCostValue}>{formatCost(grandTotal.total_cost)}</Text>
+            </View>
+            <View style={styles.heroStatsRight}>
+              <View style={styles.heroStatItem}>
+                <Text style={styles.heroStatValue}>{grandTotal.entry_count}</Text>
+                <Text style={styles.heroStatLabel}>entries</Text>
+              </View>
+              <View style={styles.heroStatDivider} />
+              <View style={styles.heroStatItem}>
+                <Text style={styles.heroStatValue}>{todayCount}</Text>
+                <Text style={styles.heroStatLabel}>today</Text>
+              </View>
+            </View>
+          </View>
+        </Surface>
+
+        {showSetupGuide ? (
+          <SetupGuideCard
+            serverOnline={serverOnline}
+            whatsappConnected={whatsappConnected}
+            hasActiveContact={activeContacts.length > 0}
+            hasProcessedItem={totalProcessedItems > 0}
+            backendUrl={backendUrl}
+            onOpenSettings={() => navigation.navigate("Settings")}
+            onOpenContacts={handleOpenContactsTab}
+            onDismiss={handleDismissGuide}
+          />
+        ) : null}
+
+        <View style={styles.searchWrap}>
+          <Searchbar
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search entry, slip #, sender, or category"
+            placeholderTextColor={colors.inkTertiary}
+            iconColor={colors.inkSecondary}
+            inputStyle={styles.searchInput}
+            style={styles.searchBar}
+            elevation={0}
+            autoCorrect={false}
+          />
         </View>
+
+        <View style={styles.controlsRow}>
+          <SegmentedButtons
+            value={datePreset}
+            onValueChange={(value) => handleSelectDate(value as DateRangePreset)}
+            style={styles.segmented}
+            density="medium"
+            theme={{
+              colors: {
+                secondaryContainer: colors.accentSoft,
+                onSecondaryContainer: colors.accentOnSoft,
+                outline: colors.borderStrong,
+                onSurface: colors.inkSecondary
+              }
+            }}
+            buttons={[
+              { value: "today", label: "Today" },
+              { value: "week", label: "Week" },
+              { value: "all", label: "All" }
+            ]}
+          />
+
+          <Button
+            mode={activeFilterCount > 0 ? "contained" : "contained-tonal"}
+            icon="tune-variant"
+            onPress={() => setFilterSheetVisible(true)}
+            buttonColor={activeFilterCount > 0 ? colors.accent : colors.surfaceLow}
+            textColor={activeFilterCount > 0 ? colors.onAccent : colors.ink}
+            contentStyle={styles.filterBtnContent}
+            labelStyle={styles.filterBtnLabel}
+            style={styles.filterBtn}
+            accessibilityLabel="Open filters"
+          >
+            {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters"}
+          </Button>
+        </View>
+
+        {activeFilterCount > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.activeFiltersRow}
+          >
+            {needsReviewOnly ? (
+              <Chip
+                compact
+                closeIcon="close"
+                onClose={() => setNeedsReviewOnly(false)}
+                style={styles.activeFilterChipAmber}
+                textStyle={styles.activeFilterTextAmber}
+              >
+                Needs Review
+              </Chip>
+            ) : null}
+            {selectedSlipDate ? (
+              <Chip
+                compact
+                closeIcon="close"
+                onClose={() => setSelectedSlipDate(null)}
+                style={styles.activeFilterChip}
+                textStyle={styles.activeFilterText}
+              >
+                {`Slip ${formatSlipDateLabel(selectedSlipDate)}`}
+              </Chip>
+            ) : null}
+            {selectedContactId !== null ? (
+              <Chip
+                compact
+                closeIcon="close"
+                onClose={() => setSelectedContactId(null)}
+                style={styles.activeFilterChip}
+                textStyle={styles.activeFilterText}
+              >
+                {selectedContactLabel}
+              </Chip>
+            ) : null}
+            <Button
+              mode="text"
+              compact
+              onPress={resetAllFilters}
+              textColor={colors.accent}
+            >
+              Clear all
+            </Button>
+          </ScrollView>
+        ) : null}
 
         {isSearching ? (
           <View style={styles.searchResultsSection}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeader}>SEARCH RESULTS</Text>
-              <Text style={styles.sectionMeta}>
-                {searchResults.length} found for "{trimmedSearch}"
-              </Text>
+              <Text style={styles.sectionMeta}>{`${searchResults.length} matches`}</Text>
             </View>
 
-            {!staticMode && searchRemoteQuery.isLoading ? (
+            {searchRemoteQuery.isLoading ? (
               <LoadingRows count={3} />
             ) : searchResults.length === 0 ? (
               <EmptyState
                 title={`No matches for "${trimmedSearch}"`}
-                message="Try searching for a number like 402, a contact name, or a category name."
+                message="Try a slip ref, digit entry like 510, a contact name, or clear filters."
                 actionLabel="Clear Search"
                 onAction={() => setSearchQuery("")}
               />
             ) : (
-              <View style={styles.ledgerCard}>
+              <Surface elevation={1} style={styles.ledgerCard}>
                 {searchResults.map((item, index) => (
-                  <SearchResultRow
-                    key={item.id}
-                    item={item}
-                    baseUrl={backendUrl}
-                    isLast={index === searchResults.length - 1}
-                    isInAll={activeCategoryTotal > 0 && item.categories.length === activeCategoryTotal}
-                    onPress={() => setPreviewItem(item)}
-                  />
+                  <View key={item.id}>
+                    {index > 0 ? <Divider style={styles.divider} /> : null}
+                    <SearchResultRow
+                      item={item}
+                      baseUrl={backendUrl}
+                      isInAll={
+                        activeCategoryTotal > 0 && item.categories.length === activeCategoryTotal
+                      }
+                      onPress={() => setPreviewItem(item)}
+                    />
+                  </View>
                 ))}
-              </View>
+              </Surface>
             )}
           </View>
         ) : (
           <>
-            <View style={styles.statusStrip}>
-              <View style={styles.statusTopRow}>
-                <View style={styles.pillRow}>
-                  <StatusPill
-                    label={
-                      staticMode
-                        ? "Static Demo Mode"
-                        : serverOnline
-                          ? "Server Connected"
-                          : "Server Disconnected"
-                    }
-                    tone={staticMode ? "warning" : serverOnline ? "active" : "error"}
-                  />
-                  <StatusPill label={whatsappPill.label} tone={whatsappPill.tone} />
-                </View>
-              </View>
-
-              <View style={styles.metricsRow}>
-                <View style={styles.metricCell}>
-                  <Text style={styles.metricLabel}>PROCESSED TODAY</Text>
-                  <Text style={styles.metricValue}>{todayCount}</Text>
-                </View>
-                <View style={styles.metricDivider} />
-                <View style={styles.metricCell}>
-                  <Text style={styles.metricLabel}>TOTAL LOGGED</Text>
-                  <Text style={styles.metricValue}>{totalCount}</Text>
-                </View>
-                <View style={styles.metricDivider} />
-                <View style={styles.metricCell}>
-                  <Text style={styles.metricLabel}>PHOTOS</Text>
-                  <Text style={styles.metricValue}>{photoItems.length}</Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.filtersSection}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chipRow}
-              >
-                {DATE_PRESETS.map((preset) => (
-                  <FilterChip
-                    key={preset.value}
-                    label={preset.label}
-                    selected={datePreset === preset.value}
-                    onPress={() => handleSelectDate(preset.value)}
-                  />
-                ))}
-              </ScrollView>
-
-              {activeContacts.length > 0 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.chipRow}
-                >
-                  <FilterChip
-                    label="All contacts"
-                    selected={selectedContactId === null}
-                    onPress={() => setSelectedContactId(null)}
-                  />
-                  {activeContacts.map((contact) => (
-                    <FilterChip
-                      key={contact.id}
-                      label={contact.display_name}
-                      selected={selectedContactId === contact.id}
-                      onPress={() => setSelectedContactId(contact.id)}
-                    />
-                  ))}
-                </ScrollView>
-              ) : null}
-            </View>
-
-            {!staticMode && countsQuery.isError ? (
+            {countsQuery.isError ? (
               <ErrorBanner
-                title="Cannot reach local backend"
-                message={`Start the Bun server at ${backendUrl} or tap Demo above to preview handwritten notes.`}
+                title="Cannot reach backend"
+                message={`Check ${backendUrl} in Settings and verify the server is running.`}
                 onRetry={handleRefresh}
               />
             ) : null}
 
-            <View style={styles.inAllCard}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionHeader}>CATEGORY TALLY</Text>
+              <Text style={styles.sectionMeta}>ENTRIES  ·  COST</Text>
+            </View>
+
+            {countsQuery.isLoading ? (
+              <LoadingRows count={5} />
+            ) : counts.length === 0 ? (
+              <EmptyState
+                title="No categories active"
+                message="Enable categories in the Categories tab or check your backend connection."
+                actionLabel="Open Settings"
+                onAction={() => navigation.navigate("Settings")}
+              />
+            ) : (
+              <Surface elevation={1} style={styles.ledgerCard}>
+                {counts.map((row, index) => {
+                  const dotColor = getCategoryAccentColor(row.category_name);
+                  const hasData = row.entry_count > 0;
+                  return (
+                    <View key={row.category_id}>
+                      {index > 0 ? <Divider style={styles.divider} /> : null}
+                      <Pressable
+                        onPress={() =>
+                          navigation.navigate("CategoryItems", {
+                            categoryId: row.category_id,
+                            categoryName: row.category_name
+                          })
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel={`${row.category_name}, ${row.entry_count} entries, total cost ${formatCost(row.total_cost)}.`}
+                        android_ripple={{ color: "rgba(11, 93, 75, 0.08)" }}
+                        style={({ pressed }) => [
+                          styles.ledgerRow,
+                          pressed && styles.ledgerRowPressed
+                        ]}
+                      >
+                        <View style={[styles.catDot, { backgroundColor: dotColor }]} />
+                        <View style={styles.ledgerLabelCol}>
+                          <View style={styles.ledgerTitleRow}>
+                            <Text
+                              style={[
+                                styles.ledgerName,
+                                !hasData && styles.ledgerNameMuted
+                              ]}
+                            >
+                              {row.category_name}
+                            </Text>
+                            {row.needs_review_count > 0 ? (
+                              <View style={styles.inlineReviewBadge}>
+                                <Text style={styles.inlineReviewText}>
+                                  {`${row.needs_review_count} review`}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          {row.category_description ? (
+                            <Text style={styles.ledgerDesc} numberOfLines={1}>
+                              {row.category_description}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View style={styles.ledgerNumbers}>
+                          <Text
+                            style={[
+                              styles.entryCountText,
+                              !hasData && styles.zeroNumber
+                            ]}
+                          >
+                            {row.entry_count}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.costText,
+                              !hasData && styles.zeroNumber
+                            ]}
+                          >
+                            {formatCost(row.total_cost)}
+                          </Text>
+                          <MaterialCommunityIcons
+                            name="chevron-right"
+                            size={18}
+                            color={colors.inkTertiary}
+                          />
+                        </View>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+
+                <View style={styles.grandTotalRow}>
+                  <View style={styles.ledgerLabelCol}>
+                    <Text style={styles.grandTotalLabel}>Grand Total</Text>
+                    <Text style={styles.grandTotalSub}>
+                      {`Exact SQL tally across ${counts.length} categories`}
+                    </Text>
+                  </View>
+                  <View style={styles.ledgerNumbers}>
+                    <Text style={styles.grandTotalNumber}>{grandTotal.entry_count}</Text>
+                    <Text style={styles.grandTotalCost}>
+                      {formatCost(grandTotal.total_cost)}
+                    </Text>
+                    <View style={styles.chevronSpacer} />
+                  </View>
+                </View>
+              </Surface>
+            )}
+
+            <Surface elevation={1} style={styles.inAllCard}>
               <Pressable
                 onPress={toggleInAll}
                 accessibilityRole="button"
                 accessibilityState={{ expanded: inAllExpanded }}
-                android_ripple={{ color: "rgba(15, 92, 77, 0.12)" }}
-                style={({ pressed }) => [styles.inAllHeader, pressed && styles.inAllPressed]}
+                android_ripple={{ color: "rgba(27, 73, 101, 0.12)" }}
+                style={({ pressed }) => [
+                  styles.inAllHeader,
+                  pressed && styles.inAllPressed
+                ]}
               >
                 <View style={styles.inAllTextCol}>
-                  <Text style={styles.inAllEyebrow}>CROSS-MATCH</Text>
                   <Text style={styles.inAllTitle}>Present in All Categories</Text>
                   <Text style={styles.inAllHint}>
                     {inAllExpanded
-                      ? "Tap a note to zoom, or tap header to collapse"
-                      : "Tap to view matching handwritten notes"}
+                      ? "Tap a slip to inspect entries"
+                      : "Slips containing every active category"}
                   </Text>
                 </View>
                 <View style={styles.inAllRight}>
@@ -468,7 +678,7 @@ export function ReportScreen() {
                   <MaterialCommunityIcons
                     name={inAllExpanded ? "chevron-up" : "chevron-down"}
                     size={20}
-                    color={colors.accent}
+                    color={colors.slate}
                   />
                 </View>
               </Pressable>
@@ -477,102 +687,41 @@ export function ReportScreen() {
                 <View style={styles.inAllList}>
                   {inAllItems.length === 0 ? (
                     <Text style={styles.inAllEmpty}>
-                      No messages belong to every active category in this range yet.
+                      No slips span every active category in this range.
                     </Text>
                   ) : (
                     inAllItems.map((item, index) => (
-                      <InAllItemRow
-                        key={item.id}
-                        item={item}
-                        baseUrl={backendUrl}
-                        isLast={index === inAllItems.length - 1}
-                        onPress={() => setPreviewItem(item)}
-                      />
+                      <View key={item.id}>
+                        {index > 0 ? <Divider style={styles.divider} /> : null}
+                        <InAllItemRow
+                          item={item}
+                          baseUrl={backendUrl}
+                          onPress={() => setPreviewItem(item)}
+                        />
+                      </View>
                     ))
                   )}
                 </View>
               ) : null}
-            </View>
+            </Surface>
 
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeader}>CATEGORY COUNTS</Text>
+              <Text style={styles.sectionHeader}>CAPTURED SLIP PHOTOS</Text>
               <Text style={styles.sectionMeta}>
-                {counts.length} active · tap to inspect
-              </Text>
-            </View>
-
-            {!staticMode && countsQuery.isLoading ? (
-              <LoadingRows count={4} />
-            ) : counts.length === 0 ? (
-              <EmptyState
-                title="No AI categories yet"
-                message="Send a message from a whitelisted contact, or switch on Demo mode to preview handwritten notes."
-                actionLabel="Try Static Demo"
-                onAction={() => void handleToggleDemo()}
-              />
-            ) : (
-              <View style={styles.ledgerCard}>
-                {counts.map((row, index) => (
-                  <Pressable
-                    key={row.category_id}
-                    onPress={() =>
-                      navigation.navigate("CategoryItems", {
-                        categoryId: row.category_id,
-                        categoryName: row.category_name
-                      })
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={`${row.category_name}, ${row.count} items. Tap to view items.`}
-                    android_ripple={{ color: "rgba(23, 24, 26, 0.06)" }}
-                    style={({ pressed }) => [
-                      styles.ledgerRow,
-                      index === counts.length - 1 && styles.ledgerRowLast,
-                      pressed && styles.ledgerRowPressed
-                    ]}
-                  >
-                    <View style={styles.ledgerLabelCol}>
-                      <Text style={styles.ledgerName}>{row.category_name}</Text>
-                      {row.category_description ? (
-                        <Text style={styles.ledgerDesc} numberOfLines={1}>
-                          {row.category_description}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View style={styles.ledgerCountWrap}>
-                      <Text style={styles.ledgerCount}>{row.count}</Text>
-                      <MaterialCommunityIcons
-                        name="chevron-right"
-                        size={20}
-                        color={colors.inkTertiary}
-                      />
-                    </View>
-                  </Pressable>
-                ))}
-              </View>
-            )}
-
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeader}>CAPTURED PHOTOS</Text>
-              <Text style={styles.sectionMeta}>
-                {photoItems.length} {photoItems.length === 1 ? "image" : "images"} · tap to zoom
+                {`${photoItems.length} ${photoItems.length === 1 ? "photo" : "photos"}`}
               </Text>
             </View>
 
             {photoItems.length === 0 ? (
               <EmptyState
-                title="No captured photos yet"
-                message="Incoming WhatsApp images and handwritten notes will appear here in a clean photo grid."
+                title="No slip photos yet"
+                message="Photos sent from whitelisted WhatsApp contacts appear here in a 3-column gallery."
               />
             ) : (
               <View style={styles.photoGrid}>
                 {photoItems.map((item) => {
                   const remoteUrl = resolveImageUrl(backendUrl, item.image_url);
-                  const imgSource = item.local_image
-                    ? item.local_image
-                    : remoteUrl
-                      ? { uri: remoteUrl }
-                      : null;
-                  if (!imgSource) return null;
+                  if (!remoteUrl) return null;
                   const isInAll =
                     activeCategoryTotal > 0 && item.categories.length === activeCategoryTotal;
 
@@ -581,16 +730,24 @@ export function ReportScreen() {
                       key={item.id}
                       onPress={() => setPreviewItem(item)}
                       accessibilityRole="imagebutton"
-                      accessibilityLabel={`${item.contact_display_name}, ${item.text_content ?? "Photo note"}`}
+                      accessibilityLabel={`${item.contact_display_name}, slip ${item.slip_ref ?? ""}`}
                       style={({ pressed }) => [
                         styles.photoTile,
-                        pressed && styles.photoTilePressed
+                        pressed && styles.pressedFade
                       ]}
                     >
-                      <Image source={imgSource} style={styles.photoTileImage} resizeMode="cover" />
-                      {isInAll ? (
+                      <Image
+                        source={{ uri: remoteUrl }}
+                        style={styles.photoTileImage}
+                        resizeMode="cover"
+                      />
+                      {item.needs_review ? (
+                        <View style={styles.photoReviewBadge}>
+                          <Text style={styles.photoBadgeText}>REVIEW</Text>
+                        </View>
+                      ) : isInAll ? (
                         <View style={styles.photoAllBadge}>
-                          <Text style={styles.photoAllBadgeText}>ALL</Text>
+                          <Text style={styles.photoBadgeText}>ALL</Text>
                         </View>
                       ) : null}
                     </Pressable>
@@ -601,15 +758,33 @@ export function ReportScreen() {
 
             <View style={styles.copyBlock}>
               <PrimaryButton
-                label={copiedBanner ? "Summary Copied to Clipboard" : "Copy Text Summary"}
+                label={copiedBanner ? "Summary Copied" : "Copy Text Summary"}
+                icon={copiedBanner ? "check" : "content-copy"}
                 onPress={handleCopySummary}
                 variant="primary"
-                disabled={counts.length === 0 && !healthQuery.isSuccess && !staticMode}
+                disabled={counts.length === 0 && !healthQuery.isSuccess}
               />
             </View>
           </>
         )}
       </ScrollView>
+
+      <FilterSheet
+        visible={filterSheetVisible}
+        onClose={() => setFilterSheetVisible(false)}
+        datePreset={datePreset}
+        onSelectDatePreset={handleSelectDate}
+        needsReviewOnly={needsReviewOnly}
+        onToggleNeedsReview={setNeedsReviewOnly}
+        needsReviewCount={grandTotal.needs_review_count}
+        contacts={activeContacts}
+        selectedContactId={selectedContactId}
+        onSelectContactId={setSelectedContactId}
+        availableSlipDates={availableSlipDates}
+        selectedSlipDate={selectedSlipDate}
+        onSelectSlipDate={setSelectedSlipDate}
+        onResetAll={resetAllFilters}
+      />
 
       <ImagePreviewModal
         item={previewItem}
@@ -623,35 +798,24 @@ export function ReportScreen() {
 function SearchResultRow({
   item,
   baseUrl,
-  isLast,
   isInAll,
   onPress
 }: {
   item: IngestedItemWithMeta;
   baseUrl: string;
-  isLast: boolean;
   isInAll: boolean;
   onPress: () => void;
 }) {
   const remoteUrl = resolveImageUrl(baseUrl, item.image_url);
-  const thumbSource = item.local_image
-    ? item.local_image
-    : remoteUrl
-      ? { uri: remoteUrl }
-      : null;
 
   return (
     <Pressable
       onPress={onPress}
-      android_ripple={{ color: "rgba(15, 92, 77, 0.08)" }}
-      style={({ pressed }) => [
-        styles.inAllItem,
-        isLast && styles.ledgerRowLast,
-        pressed && styles.ledgerRowPressed
-      ]}
+      android_ripple={{ color: "rgba(11, 93, 75, 0.08)" }}
+      style={({ pressed }) => [styles.inAllItem, pressed && styles.ledgerRowPressed]}
     >
-      {thumbSource ? (
-        <Image source={thumbSource} style={styles.inAllThumb} resizeMode="cover" />
+      {remoteUrl ? (
+        <Image source={{ uri: remoteUrl }} style={styles.inAllThumb} resizeMode="cover" />
       ) : (
         <View style={styles.inAllThumbPlaceholder}>
           <MaterialCommunityIcons name="text-box-outline" size={22} color={colors.inkTertiary} />
@@ -659,22 +823,30 @@ function SearchResultRow({
       )}
       <View style={styles.inAllItemBody}>
         <View style={styles.inAllSenderRow}>
-          <Text style={styles.inAllItemSender}>{item.contact_display_name}</Text>
-          <Text style={styles.inAllTypeTag}>{formatShortTimestamp(item.received_at)}</Text>
+          <Text style={styles.inAllItemSender}>
+            {item.contact_display_name}
+            {item.slip_ref ? ` · #${item.slip_ref}` : ""}
+          </Text>
+          <Text style={styles.searchCost}>{formatCost(item.cost)}</Text>
         </View>
         <Text style={styles.inAllItemText} numberOfLines={2}>
-          {item.text_content ?? "Handwritten note image"}
+          {item.raw_text ?? item.text_content ?? "Handwritten slip"}
         </Text>
         <View style={styles.whereWrap}>
+          {item.needs_review ? (
+            <Chip compact style={styles.reviewChip} textStyle={styles.reviewChipText}>
+              Needs Review
+            </Chip>
+          ) : null}
           {isInAll ? (
-            <View style={styles.allMatchChip}>
-              <Text style={styles.allMatchChipText}>Present in All</Text>
-            </View>
+            <Chip compact style={styles.allMatchChip} textStyle={styles.allMatchChipText}>
+              Present in All
+            </Chip>
           ) : null}
           {item.categories.map((cat) => (
-            <View key={cat} style={styles.whereChip}>
-              <Text style={styles.whereChipText}>{cat}</Text>
-            </View>
+            <Chip key={cat} compact style={styles.whereChip} textStyle={styles.whereChipText}>
+              {cat}
+            </Chip>
           ))}
         </View>
       </View>
@@ -685,33 +857,22 @@ function SearchResultRow({
 function InAllItemRow({
   item,
   baseUrl,
-  isLast,
   onPress
 }: {
   item: IngestedItemWithMeta;
   baseUrl: string;
-  isLast: boolean;
   onPress: () => void;
 }) {
   const remoteUrl = resolveImageUrl(baseUrl, item.image_url);
-  const thumbSource = item.local_image
-    ? item.local_image
-    : remoteUrl
-      ? { uri: remoteUrl }
-      : null;
 
   return (
     <Pressable
       onPress={onPress}
-      android_ripple={{ color: "rgba(15, 92, 77, 0.08)" }}
-      style={({ pressed }) => [
-        styles.inAllItem,
-        isLast && styles.ledgerRowLast,
-        pressed && styles.ledgerRowPressed
-      ]}
+      android_ripple={{ color: "rgba(11, 93, 75, 0.08)" }}
+      style={({ pressed }) => [styles.inAllItem, pressed && styles.ledgerRowPressed]}
     >
-      {thumbSource ? (
-        <Image source={thumbSource} style={styles.inAllThumb} resizeMode="cover" />
+      {remoteUrl ? (
+        <Image source={{ uri: remoteUrl }} style={styles.inAllThumb} resizeMode="cover" />
       ) : (
         <View style={styles.inAllThumbPlaceholder}>
           <MaterialCommunityIcons name="text-box-outline" size={22} color={colors.inkTertiary} />
@@ -719,13 +880,19 @@ function InAllItemRow({
       )}
       <View style={styles.inAllItemBody}>
         <View style={styles.inAllSenderRow}>
-          <Text style={styles.inAllItemSender}>{item.contact_display_name}</Text>
+          <Text style={styles.inAllItemSender}>
+            {item.contact_display_name}
+            {item.slip_ref ? ` · #${item.slip_ref}` : ""}
+          </Text>
           <Text style={styles.inAllTypeTag}>{formatItemTypeLabel(item.item_type)}</Text>
         </View>
         <Text style={styles.inAllItemText} numberOfLines={2}>
-          {item.text_content ?? "Handwritten note image"}
+          {item.raw_text ?? item.text_content ?? "Handwritten slip"}
         </Text>
-        <Text style={styles.inAllItemTime}>{formatShortTimestamp(item.received_at)}</Text>
+        <Text style={styles.inAllItemTime}>
+          {item.slip_date ? `Slip ${formatSlipDateLabel(item.slip_date)} · ` : ""}
+          {`${formatShortTimestamp(item.received_at)} · Total ${formatCost(item.cost)}`}
+        </Text>
       </View>
     </Pressable>
   );
@@ -742,79 +909,155 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: spacing.xl
   },
-  headerActions: {
+  pressedFade: {
+    opacity: 0.8
+  },
+  heroCard: {
+    marginHorizontal: spacing.md,
+    marginTop: spacing.xs,
+    padding: spacing.md + 4,
+    borderRadius: radii.xl,
+    backgroundColor: colors.accent
+  },
+  heroTopRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: spacing.sm
   },
-  modeToggle: {
-    minHeight: 40,
-    paddingHorizontal: spacing.sm + 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
+  heroReviewPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6
+    gap: 4,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.amberSoft
   },
-  modeToggleActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent
-  },
-  modeTogglePressed: {
-    opacity: 0.85
-  },
-  modeToggleText: {
+  heroReviewText: {
     ...typography.label,
-    color: colors.ink
+    fontSize: 12,
+    color: colors.amberOnSoft
   },
-  modeToggleTextActive: {
+  heroMainRow: {
+    marginTop: spacing.md,
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: spacing.md
+  },
+  heroCostBlock: {
+    flex: 1
+  },
+  heroLabel: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "600",
+    letterSpacing: 0.9,
+    color: "rgba(255, 255, 255, 0.78)"
+  },
+  heroCostValue: {
+    fontSize: 38,
+    lineHeight: 42,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -1,
+    color: colors.onAccent,
+    marginTop: 2
+  },
+  heroStatsRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderRadius: radii.lg,
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.md - 2,
+    gap: spacing.md - 2
+  },
+  heroStatItem: {
+    alignItems: "center",
+    minWidth: 42
+  },
+  heroStatValue: {
+    fontSize: 20,
+    lineHeight: 24,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
     color: colors.onAccent
   },
-  gearButton: {
-    width: touchTargetMin - 4,
-    height: touchTargetMin - 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center"
+  heroStatLabel: {
+    fontSize: 11,
+    lineHeight: 14,
+    color: "rgba(255, 255, 255, 0.82)"
   },
-  gearPressed: {
-    backgroundColor: colors.surfacePressed
+  heroStatDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+    backgroundColor: "rgba(255, 255, 255, 0.28)"
   },
-  searchBoxWrap: {
+  searchWrap: {
     paddingHorizontal: spacing.md,
-    paddingBottom: spacing.sm
+    marginTop: spacing.md
   },
-  searchBox: {
-    minHeight: touchTargetMin,
-    paddingHorizontal: spacing.md - 2,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm
+  searchBar: {
+    backgroundColor: colors.surfaceLow,
+    borderRadius: radii.pill,
+    minHeight: touchTargetMin + 2
   },
   searchInput: {
-    flex: 1,
     fontSize: 15,
-    color: colors.ink,
-    paddingVertical: spacing.sm
+    color: colors.ink
   },
-  clearBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radii.pill,
+  controlsRow: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center"
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.sm + 4
+  },
+  segmented: {
+    flex: 1
+  },
+  filterBtn: {
+    borderRadius: radii.pill
+  },
+  filterBtnContent: {
+    minHeight: 42
+  },
+  filterBtnLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginHorizontal: 10
+  },
+  activeFiltersRow: {
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    gap: spacing.xs + 2,
+    alignItems: "center"
+  },
+  activeFilterChip: {
+    backgroundColor: colors.accentSoft
+  },
+  activeFilterChipAmber: {
+    backgroundColor: colors.amberSoft
+  },
+  activeFilterText: {
+    ...typography.label,
+    fontSize: 12,
+    color: colors.accentOnSoft
+  },
+  activeFilterTextAmber: {
+    ...typography.label,
+    fontSize: 12,
+    color: colors.amberOnSoft
   },
   searchResultsSection: {
     paddingBottom: spacing.md
+  },
+  searchCost: {
+    ...typography.label,
+    fontVariant: ["tabular-nums"],
+    color: colors.slate
   },
   whereWrap: {
     flexDirection: "row",
@@ -822,148 +1065,227 @@ const styles = StyleSheet.create({
     gap: 5,
     marginTop: spacing.xs + 2
   },
+  reviewChip: {
+    backgroundColor: colors.amberSoft
+  },
+  reviewChipText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: colors.amberOnSoft
+  },
   allMatchChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radii.pill,
     backgroundColor: colors.accent
   },
   allMatchChipText: {
-    ...typography.label,
     fontSize: 10,
+    fontWeight: "600",
     color: colors.onAccent
   },
   whereChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radii.pill,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentBorder
+    backgroundColor: colors.accentSoft
   },
   whereChipText: {
-    ...typography.label,
     fontSize: 10,
-    color: colors.accent
+    fontWeight: "600",
+    color: colors.accentOnSoft
   },
-  statusStrip: {
+  sectionHeaderRow: {
     marginHorizontal: spacing.md,
-    marginTop: spacing.xs,
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: "hidden"
-  },
-  statusTopRow: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
-  },
-  pillRow: {
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.sm
+    alignItems: "center",
+    justifyContent: "space-between"
   },
-  metricsRow: {
-    flexDirection: "row",
-    alignItems: "center"
+  sectionHeader: {
+    ...typography.sectionTitle
   },
-  metricCell: {
-    flex: 1,
-    paddingVertical: spacing.md - 2,
-    paddingHorizontal: spacing.sm,
-    alignItems: "center"
-  },
-  metricDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 36,
-    backgroundColor: colors.border
-  },
-  metricLabel: {
+  sectionMeta: {
     ...typography.label,
-    fontSize: 10,
-    letterSpacing: 0.6,
+    fontSize: 11,
     color: colors.inkTertiary
   },
-  metricValue: {
-    ...typography.countRow,
-    fontSize: 26,
-    lineHeight: 30,
+  divider: {
+    backgroundColor: colors.border
+  },
+  ledgerCard: {
+    marginHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    overflow: "hidden"
+  },
+  ledgerRow: {
+    minHeight: touchTargetMin + 20,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm + 4
+  },
+  ledgerRowPressed: {
+    backgroundColor: colors.surfaceLow
+  },
+  catDot: {
+    width: 10,
+    height: 10,
+    borderRadius: radii.pill
+  },
+  ledgerLabelCol: {
+    flex: 1
+  },
+  ledgerTitleRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6
+  },
+  ledgerName: {
+    ...typography.rowTitle
+  },
+  ledgerNameMuted: {
+    color: colors.inkSecondary
+  },
+  inlineReviewBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: radii.xs,
+    backgroundColor: colors.amberSoft
+  },
+  inlineReviewText: {
+    ...typography.label,
+    fontSize: 10,
+    color: colors.amberOnSoft
+  },
+  ledgerDesc: {
+    ...typography.bodySmall,
+    fontSize: 12,
     marginTop: 2
   },
-  filtersSection: {
-    marginTop: spacing.md,
+  ledgerNumbers: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12
+  },
+  entryCountText: {
+    minWidth: 32,
+    textAlign: "right",
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: colors.ink
+  },
+  costText: {
+    minWidth: 56,
+    textAlign: "right",
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: colors.slate
+  },
+  zeroNumber: {
+    color: colors.inkTertiary,
+    fontWeight: "500"
+  },
+  chevronSpacer: {
+    width: 18
+  },
+  grandTotalRow: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.accentSoft,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: spacing.sm
   },
-  chipRow: {
-    paddingHorizontal: spacing.md,
-    gap: spacing.sm
+  grandTotalLabel: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: "700",
+    color: colors.accentOnSoft
+  },
+  grandTotalSub: {
+    fontSize: 11,
+    lineHeight: 15,
+    color: colors.accentOnSoft,
+    opacity: 0.78,
+    marginTop: 2
+  },
+  grandTotalNumber: {
+    minWidth: 32,
+    textAlign: "right",
+    fontSize: 19,
+    lineHeight: 24,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: colors.ink
+  },
+  grandTotalCost: {
+    minWidth: 56,
+    textAlign: "right",
+    fontSize: 19,
+    lineHeight: 24,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: colors.accentOnSoft
   },
   inAllCard: {
     marginHorizontal: spacing.md,
     marginTop: spacing.lg,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: colors.surface,
     borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
     overflow: "hidden"
   },
   inAllHeader: {
-    minHeight: touchTargetMin + 24,
+    minHeight: touchTargetMin + 20,
     padding: spacing.md,
+    backgroundColor: colors.slateSoft,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacing.sm
   },
   inAllPressed: {
-    backgroundColor: "#DAEBE5"
+    backgroundColor: "#CAE0EC"
   },
   inAllTextCol: {
     flex: 1
   },
-  inAllEyebrow: {
-    ...typography.label,
-    fontSize: 11,
-    letterSpacing: 0.8,
-    color: colors.accent
-  },
   inAllTitle: {
     ...typography.rowTitle,
-    fontSize: 17,
-    color: colors.accent,
-    marginTop: 2
+    fontSize: 16,
+    color: colors.slate
   },
   inAllHint: {
     ...typography.bodySmall,
+    fontSize: 12,
     color: colors.inkSecondary,
     marginTop: 2
   },
   inAllRight: {
+    flexDirection: "row",
     alignItems: "center",
-    gap: 4
+    gap: 8
   },
   inAllBadge: {
-    minWidth: 48,
-    height: 40,
-    paddingHorizontal: spacing.sm + 4,
-    borderRadius: radii.md,
-    backgroundColor: colors.accent,
+    minWidth: 38,
+    height: 32,
+    paddingHorizontal: spacing.sm + 2,
+    borderRadius: radii.pill,
+    backgroundColor: colors.slate,
     alignItems: "center",
     justifyContent: "center"
   },
   inAllCount: {
-    fontSize: 20,
-    lineHeight: 24,
+    fontSize: 15,
+    lineHeight: 19,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
     color: colors.onAccent
   },
   inAllList: {
-    borderTopWidth: 1,
-    borderTopColor: colors.accentBorder,
     backgroundColor: colors.surface
   },
   inAllEmpty: {
@@ -973,25 +1295,19 @@ const styles = StyleSheet.create({
   inAllItem: {
     flexDirection: "row",
     padding: spacing.md,
-    gap: spacing.sm + 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
+    gap: spacing.sm + 4
   },
   inAllThumb: {
-    width: 68,
-    height: 68,
+    width: 64,
+    height: 64,
     borderRadius: radii.sm,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border
+    backgroundColor: colors.surfaceSubtle
   },
   inAllThumbPlaceholder: {
-    width: 68,
-    height: 68,
+    width: 64,
+    height: 64,
     borderRadius: radii.sm,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    backgroundColor: colors.surfaceLow,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -1008,7 +1324,8 @@ const styles = StyleSheet.create({
   inAllItemSender: {
     ...typography.label,
     fontSize: 13,
-    color: colors.ink
+    color: colors.ink,
+    flex: 1
   },
   inAllTypeTag: {
     ...typography.label,
@@ -1025,82 +1342,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 4
   },
-  sectionHeaderRow: {
-    marginHorizontal: spacing.md,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  sectionHeader: {
-    ...typography.sectionTitle
-  },
-  sectionMeta: {
-    ...typography.label,
-    color: colors.inkTertiary
-  },
-  ledgerCard: {
-    marginHorizontal: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: "hidden"
-  },
-  ledgerRow: {
-    minHeight: touchTargetMin + 20,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 6,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
-  },
-  ledgerRowLast: {
-    borderBottomWidth: 0
-  },
-  ledgerRowPressed: {
-    backgroundColor: colors.surfacePressed
-  },
-  ledgerLabelCol: {
-    flex: 1
-  },
-  ledgerName: {
-    ...typography.rowTitle
-  },
-  ledgerDesc: {
-    ...typography.bodySmall,
-    marginTop: 2
-  },
-  ledgerCountWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4
-  },
-  ledgerCount: {
-    ...typography.countRow,
-    minWidth: 32,
-    textAlign: "right"
-  },
   photoGrid: {
     marginHorizontal: spacing.md,
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 3,
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
     overflow: "hidden"
   },
   photoTile: {
     width: "32.6%",
     aspectRatio: 1,
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surfaceLow,
     position: "relative"
-  },
-  photoTilePressed: {
-    opacity: 0.78
   },
   photoTileImage: {
     width: "100%",
@@ -1112,12 +1366,20 @@ const styles = StyleSheet.create({
     right: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: radii.sm,
+    borderRadius: radii.xs,
     backgroundColor: colors.accent
   },
-  photoAllBadgeText: {
+  photoReviewBadge: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.xs,
+    backgroundColor: colors.amber
+  },
+  photoBadgeText: {
     fontSize: 9,
-    lineHeight: 12,
     fontWeight: "700",
     letterSpacing: 0.5,
     color: colors.onAccent

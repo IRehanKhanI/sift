@@ -1,10 +1,15 @@
 import React from "react";
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Modal, ScrollView, StyleSheet, View } from "react-native";
+import { Chip, Divider, IconButton, Surface, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import { colors, radii, spacing, typography } from "../theme/tokens";
 import type { IngestedItemWithMeta } from "../types";
-import { formatItemTypeLabel, formatShortTimestamp } from "../utils/format";
+import {
+  formatCost,
+  formatItemTypeLabel,
+  formatShortTimestamp,
+  formatSlipDateLabel
+} from "../utils/format";
 import { resolveImageUrl } from "../utils/image";
 
 interface ImagePreviewModalProps {
@@ -18,16 +23,13 @@ export function ImagePreviewModal({ item, baseUrl, onClose }: ImagePreviewModalP
     return null;
   }
 
-  const imageSource = item.local_image
-    ? item.local_image
-    : resolveImageUrl(baseUrl, item.image_url)
-      ? { uri: resolveImageUrl(baseUrl, item.image_url) as string }
-      : null;
+  const resolvedUrl = resolveImageUrl(baseUrl, item.image_url);
+  const imageSource = resolvedUrl ? { uri: resolvedUrl } : null;
 
   return (
     <Modal visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-        <View style={styles.header}>
+        <Surface elevation={0} style={styles.header}>
           <View style={styles.headerMeta}>
             <Text style={styles.sender} numberOfLines={1}>
               {item.contact_display_name}
@@ -36,38 +38,87 @@ export function ImagePreviewModal({ item, baseUrl, onClose }: ImagePreviewModalP
               {formatItemTypeLabel(item.item_type)} · {formatShortTimestamp(item.received_at)}
             </Text>
           </View>
-          <Pressable
+          <IconButton
+            icon="close"
+            size={22}
+            iconColor={colors.ink}
+            containerColor={colors.surfaceLow}
             onPress={onClose}
-            accessibilityRole="button"
             accessibilityLabel="Close preview"
-            style={({ pressed }) => [styles.closeBtn, pressed && styles.closeBtnPressed]}
-          >
-            <MaterialCommunityIcons name="close" size={22} color={colors.ink} />
-          </Pressable>
-        </View>
+          />
+        </Surface>
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
           {imageSource ? (
-            <View style={styles.imageFrame}>
+            <Surface elevation={1} style={styles.imageFrame}>
               <Image source={imageSource} style={styles.image} resizeMode="contain" />
-            </View>
+            </Surface>
           ) : null}
 
-          <View style={styles.detailCard}>
-            <Text style={styles.detailLabel}>CAPTURED MESSAGE</Text>
-            <Text style={styles.detailBody}>
-              {item.text_content ?? "Handwritten note image attached with no caption."}
-            </Text>
-
-            <Text style={[styles.detailLabel, styles.categoriesSpacing]}>ASSIGNED CATEGORIES</Text>
-            <View style={styles.chipsWrap}>
-              {item.categories.map((cat) => (
-                <View key={cat} style={styles.chip}>
-                  <Text style={styles.chipText}>{cat}</Text>
-                </View>
-              ))}
+          <Surface elevation={1} style={styles.detailCard}>
+            <View style={styles.metaStrip}>
+              {item.slip_ref ? (
+                <Chip compact style={styles.metaChip} textStyle={styles.metaChipText}>
+                  {`Slip #${item.slip_ref}`}
+                </Chip>
+              ) : null}
+              {item.slip_date ? (
+                <Chip compact style={styles.metaChip} textStyle={styles.metaChipText}>
+                  {formatSlipDateLabel(item.slip_date)}
+                </Chip>
+              ) : null}
+              {item.needs_review ? (
+                <Chip compact style={styles.reviewChip} textStyle={styles.reviewChipText}>
+                  Needs Review
+                </Chip>
+              ) : null}
             </View>
-          </View>
+
+            {item.text_content ? (
+              <>
+                <Text style={styles.detailLabel}>CAPTION / MESSAGE</Text>
+                <Text style={styles.detailBody}>{item.text_content}</Text>
+              </>
+            ) : null}
+
+            <View style={styles.totalRow}>
+              <Text style={styles.detailLabel}>
+                {`EXTRACTED ENTRIES (${item.entries.length})`}
+              </Text>
+              <Text style={styles.totalAmount}>{`Total ${formatCost(item.cost)}`}</Text>
+            </View>
+
+            {item.entries.length === 0 ? (
+              <Text style={styles.emptyText}>No handwritten entries extracted.</Text>
+            ) : (
+              <View style={styles.entriesTable}>
+                {item.entries.map((entry, idx) => (
+                  <View key={entry.id}>
+                    {idx > 0 ? <Divider style={styles.divider} /> : null}
+                    <View style={styles.entryRow}>
+                      <View style={styles.entryLeft}>
+                        <Text style={styles.entryRaw}>{entry.raw_text}</Text>
+                        <Text style={styles.entryMeta}>
+                          {entry.category_name}
+                          {entry.slip_ref ? ` · #${entry.slip_ref}` : ""}
+                          {entry.slip_date ? ` · ${formatSlipDateLabel(entry.slip_date)}` : ""}
+                          {entry.needs_review ? " · Review" : ""}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.entryCost,
+                          entry.needs_review && styles.entryCostReview
+                        ]}
+                      >
+                        {formatCost(entry.cost)}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </Surface>
         </ScrollView>
       </SafeAreaView>
     </Modal>
@@ -83,8 +134,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
+    paddingVertical: spacing.xs + 2,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
     backgroundColor: colors.surface
@@ -102,17 +154,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2
   },
-  closeBtn: {
-    width: touchTargetMin,
-    height: touchTargetMin,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceSubtle,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  closeBtnPressed: {
-    backgroundColor: colors.surfacePressed
-  },
   scrollContent: {
     padding: spacing.md,
     gap: spacing.md
@@ -120,8 +161,6 @@ const styles = StyleSheet.create({
   imageFrame: {
     backgroundColor: colors.surface,
     borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
     padding: spacing.xs,
     overflow: "hidden"
   },
@@ -133,10 +172,30 @@ const styles = StyleSheet.create({
   },
   detailCard: {
     backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radii.lg,
     padding: spacing.md
+  },
+  metaStrip: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.xs + 2,
+    marginBottom: spacing.sm
+  },
+  metaChip: {
+    backgroundColor: colors.surfaceLow
+  },
+  metaChipText: {
+    ...typography.label,
+    fontSize: 11,
+    color: colors.ink
+  },
+  reviewChip: {
+    backgroundColor: colors.amberSoft
+  },
+  reviewChipText: {
+    ...typography.label,
+    fontSize: 11,
+    color: colors.amberOnSoft
   },
   detailLabel: {
     ...typography.sectionTitle,
@@ -145,28 +204,65 @@ const styles = StyleSheet.create({
   },
   detailBody: {
     ...typography.body,
-    marginTop: spacing.xs + 2,
-    lineHeight: 23
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+    lineHeight: 22
   },
-  categoriesSpacing: {
-    marginTop: spacing.md
-  },
-  chipsWrap: {
+  totalRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.xs + 2,
-    marginTop: spacing.xs + 4
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm
   },
-  chip: {
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentBorder
-  },
-  chipText: {
-    ...typography.label,
+  totalAmount: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
     color: colors.accent
+  },
+  emptyText: {
+    ...typography.bodySmall
+  },
+  entriesTable: {
+    borderRadius: radii.md,
+    backgroundColor: colors.canvas,
+    overflow: "hidden"
+  },
+  divider: {
+    backgroundColor: colors.border
+  },
+  entryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.sm + 4,
+    paddingVertical: spacing.sm + 2
+  },
+  entryLeft: {
+    flex: 1,
+    paddingRight: spacing.sm
+  },
+  entryRaw: {
+    ...typography.mono,
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.ink
+  },
+  entryMeta: {
+    ...typography.bodySmall,
+    fontSize: 12,
+    marginTop: 2
+  },
+  entryCost: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: colors.slate
+  },
+  entryCostReview: {
+    color: colors.amber
   }
 });

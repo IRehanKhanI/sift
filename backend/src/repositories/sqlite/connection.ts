@@ -8,6 +8,7 @@ import { SqliteCategoriesRepository } from "./categoriesRepository";
 import { SqliteImageCacheRepository } from "./cacheRepository";
 import { SqliteIngestedItemsRepository } from "./itemsRepository";
 import { SqliteReportsRepository } from "./reportsRepository";
+import { SqliteWhatsAppContactsRepository } from "./whatsappContactsRepository";
 
 export function createSqliteRepositories(dbPath: string): AppRepositories {
   if (dbPath !== ":memory:") {
@@ -21,6 +22,7 @@ export function createSqliteRepositories(dbPath: string): AppRepositories {
 
   return {
     contacts: new SqliteContactsRepository(db),
+    whatsappContacts: new SqliteWhatsAppContactsRepository(db),
     categories: new SqliteCategoriesRepository(db),
     imageCache: new SqliteImageCacheRepository(db),
     items: new SqliteIngestedItemsRepository(db),

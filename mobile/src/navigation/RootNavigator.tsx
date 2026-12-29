@@ -1,14 +1,15 @@
 import React from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CategoriesScreen } from "../screens/CategoriesScreen";
 import { CategoryItemsScreen } from "../screens/CategoryItemsScreen";
 import { ContactsScreen } from "../screens/ContactsScreen";
 import { ReportScreen, type ReportStackParamList } from "../screens/ReportScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
-import { colors, typography } from "../theme/tokens";
+import { colors, radii, typography } from "../theme/tokens";
 
 const Tab = createBottomTabNavigator();
 const ReportStack = createNativeStackNavigator<ReportStackParamList>();
@@ -19,6 +20,7 @@ function ReportNavigator() {
       screenOptions={{
         headerStyle: { backgroundColor: colors.canvas },
         headerTintColor: colors.ink,
+        headerTitleStyle: { fontWeight: "700", fontSize: 19 },
         headerShadowVisible: false
       }}
     >
@@ -44,22 +46,37 @@ function ReportNavigator() {
 }
 
 export function RootNavigator() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.inkTertiary,
-        tabBarStyle: styles.tabBar,
+        tabBarActiveTintColor: colors.accentOnSoft,
+        tabBarInactiveTintColor: colors.inkSecondary,
+        tabBarStyle: [
+          styles.tabBar,
+          { height: 68 + insets.bottom, paddingBottom: Math.max(insets.bottom, 10) }
+        ],
         tabBarLabelStyle: styles.tabLabel,
-        tabBarIcon: ({ color, size }) => {
+        tabBarIcon: ({ color, focused }) => {
           const iconName =
             route.name === "Report"
-              ? "clipboard-list-outline"
+              ? focused
+                ? "clipboard-text"
+                : "clipboard-text-outline"
               : route.name === "Contacts"
-                ? "account-check-outline"
-                : "tag-multiple-outline";
-          return <MaterialCommunityIcons name={iconName} size={size} color={color} />;
+                ? focused
+                  ? "account-check"
+                  : "account-check-outline"
+                : focused
+                  ? "tag-multiple"
+                  : "tag-multiple-outline";
+          return (
+            <View style={[styles.iconPill, focused && styles.iconPillActive]}>
+              <MaterialCommunityIcons name={iconName} size={22} color={color} />
+            </View>
+          );
         }
       })}
     >
@@ -72,15 +89,25 @@ export function RootNavigator() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
+    backgroundColor: colors.surfaceLow,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    height: 64,
-    paddingTop: 6,
-    paddingBottom: 8
+    paddingTop: 8,
+    elevation: 0
   },
   tabLabel: {
     ...typography.label,
-    fontSize: 11
+    fontSize: 12,
+    marginTop: 2
+  },
+  iconPill: {
+    width: 60,
+    height: 32,
+    borderRadius: radii.pill,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  iconPillActive: {
+    backgroundColor: colors.accentSoft
   }
 });

@@ -1,11 +1,14 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import { StyleSheet } from "react-native";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { Button } from "react-native-paper";
+import { colors, radii, touchTargetMin } from "../theme/tokens";
 
 interface PrimaryButtonProps {
   label: string;
   onPress: () => void;
-  variant?: "primary" | "secondary" | "danger";
+  variant?: "primary" | "tonal" | "secondary" | "danger";
+  icon?: keyof typeof MaterialCommunityIcons.glyphMap;
   disabled?: boolean;
   loading?: boolean;
   accessibilityLabel?: string;
@@ -15,92 +18,82 @@ export function PrimaryButton({
   label,
   onPress,
   variant = "primary",
+  icon,
   disabled = false,
   loading = false,
   accessibilityLabel
 }: PrimaryButtonProps) {
-  const isDisabled = disabled || loading;
+  const mode =
+    variant === "primary"
+      ? "contained"
+      : variant === "tonal"
+        ? "contained-tonal"
+        : "outlined";
+
+  const buttonColor =
+    variant === "primary"
+      ? colors.accent
+      : variant === "tonal"
+        ? colors.accentSoft
+        : variant === "danger"
+          ? colors.dangerSoft
+          : colors.surface;
+
+  const textColor =
+    variant === "primary"
+      ? colors.onAccent
+      : variant === "tonal"
+        ? colors.accentOnSoft
+        : variant === "danger"
+          ? colors.danger
+          : colors.ink;
+
+  const borderStyle =
+    variant === "danger"
+      ? styles.dangerBorder
+      : variant === "secondary"
+        ? styles.secondaryBorder
+        : undefined;
 
   return (
-    <Pressable
+    <Button
+      mode={mode}
+      icon={icon}
       onPress={onPress}
-      disabled={isDisabled}
-      accessibilityRole="button"
+      disabled={disabled || loading}
+      loading={loading}
+      buttonColor={buttonColor}
+      textColor={textColor}
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: isDisabled, busy: loading }}
-      android_ripple={{
-        color: variant === "primary" ? "rgba(255,255,255,0.18)" : "rgba(23,24,26,0.08)"
-      }}
-      style={({ pressed }) => [
-        styles.base,
-        variant === "primary" && styles.primary,
-        variant === "secondary" && styles.secondary,
-        variant === "danger" && styles.danger,
-        pressed && !isDisabled && variant === "primary" && styles.primaryPressed,
-        pressed && !isDisabled && variant === "secondary" && styles.secondaryPressed,
-        pressed && !isDisabled && variant === "danger" && styles.dangerPressed,
-        isDisabled && styles.disabled
-      ]}
+      contentStyle={styles.content}
+      labelStyle={styles.label}
+      style={[styles.button, borderStyle]}
     >
-      <Text
-        style={[
-          styles.label,
-          variant === "primary" && styles.primaryLabel,
-          variant === "secondary" && styles.secondaryLabel,
-          variant === "danger" && styles.dangerLabel
-        ]}
-      >
-        {loading ? "Working..." : label}
-      </Text>
-    </Pressable>
+      {label}
+    </Button>
   );
 }
 
 const styles = StyleSheet.create({
-  base: {
-    minHeight: touchTargetMin,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    alignItems: "center",
+  button: {
+    borderRadius: radii.pill,
     justifyContent: "center"
   },
-  primary: {
-    backgroundColor: colors.accent
-  },
-  primaryPressed: {
-    backgroundColor: colors.accentPressed
-  },
-  secondary: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong
-  },
-  secondaryPressed: {
-    backgroundColor: colors.surfacePressed
-  },
-  danger: {
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder
-  },
-  dangerPressed: {
-    backgroundColor: "#F5D6D6"
-  },
-  disabled: {
-    opacity: 0.45
+  content: {
+    minHeight: touchTargetMin
   },
   label: {
-    fontSize: 15,
+    fontSize: 14,
     lineHeight: 20,
-    fontWeight: "600"
+    fontWeight: "600",
+    letterSpacing: 0.1
   },
-  primaryLabel: {
-    color: colors.onAccent
+  secondaryBorder: {
+    borderColor: colors.borderStrong,
+    borderWidth: 1
   },
-  secondaryLabel: {
-    color: colors.ink
-  },
-  dangerLabel: {
-    color: colors.danger
+  dangerBorder: {
+    borderColor: colors.dangerBorder,
+    borderWidth: 1
   }
 });

@@ -1,27 +1,24 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { SwitchableClassifier } from "../services/switchableClassifier";
+import { ALLOWED_GEMINI_MODELS } from "../config";
+import type { GeminiSlipParser } from "../services/geminiSlipParser";
 
 const updateSchema = z.object({
-  provider: z.enum(["free", "paid"]).optional(),
-  free_base_url: z.string().trim().max(300).optional(),
-  free_model: z.string().trim().max(120).optional(),
-  free_api_key: z.string().trim().max(300).optional(),
-  paid_model: z.string().trim().max(120).optional(),
-  paid_api_key: z.string().trim().max(300).optional()
+  model: z.enum(ALLOWED_GEMINI_MODELS).optional(),
+  api_key: z.string().trim().max(300).optional()
 });
 
-export function createAISettingsRouter(classifier: SwitchableClassifier): Router {
+export function createAISettingsRouter(parser: GeminiSlipParser): Router {
   const router = Router();
 
   router.get("/", (_req, res) => {
-    res.json(classifier.getSnapshot());
+    res.json(parser.getSettings());
   });
 
   router.patch("/", (req, res, next) => {
     try {
       const payload = updateSchema.parse(req.body);
-      const updated = classifier.update(payload);
+      const updated = parser.updateSettings(payload);
       res.json(updated);
     } catch (error) {
       next(error);

@@ -6,14 +6,22 @@ import type {
   CreateCategoryInput,
   CreateContactInput,
   CreateIngestedItemInput,
+  CreateSlipEntryInput,
   ImageCacheEntry,
   InAllCategoriesFilter,
   IngestedItem,
   IngestedItemWithMeta,
   ItemStatus,
   ReportFilter,
+  ReportGrandTotal,
+  SlipEntryRecord,
+  SlipEntryWithItemMeta,
+  SlipParseResult,
   UpdateCategoryInput,
-  UpdateContactInput
+  UpdateContactInput,
+  UpsertWhatsAppContactInput,
+  WhatsAppContact,
+  WhatsAppContactWithAllowed
 } from "../types/models";
 
 export interface ContactsRepository {
@@ -39,7 +47,11 @@ export interface CategoriesRepository {
 
 export interface ImageCacheRepository {
   findByHash(sha256Hash: string): ImageCacheEntry | null;
-  upsert(sha256Hash: string, assignedCategories: string[]): ImageCacheEntry;
+  upsert(
+    sha256Hash: string,
+    assignedCategories: string[],
+    parsedPayload: SlipParseResult
+  ): ImageCacheEntry;
 }
 
 export interface IngestedItemsRepository {
@@ -48,22 +60,35 @@ export interface IngestedItemsRepository {
   findByWhatsappMessageId(messageId: string): IngestedItem | null;
   updateStatus(id: number, status: ItemStatus, processedAt: string | null): void;
   attachCategories(itemId: number, categoryIds: number[]): void;
+  insertSlipEntries(entries: CreateSlipEntryInput[]): SlipEntryRecord[];
+  getSlipEntriesForItem(itemId: number): SlipEntryRecord[];
   getCategoryNamesForItem(itemId: number): string[];
   countTotal(): number;
   countSince(isoTimestamp: string): number;
-  listByCategoryId(categoryId: number, filter: CategoryItemsFilter): IngestedItemWithMeta[];
+  listEntriesByCategoryId(categoryId: number, filter: CategoryItemsFilter): SlipEntryWithItemMeta[];
 }
 
 export interface ReportsRepository {
-  getCategoryCounts(filter: ReportFilter): CategoryCountRow[];
+  getCategoryCounts(filter: ReportFilter): {
+    counts: CategoryCountRow[];
+    grand_total: ReportGrandTotal;
+  };
   getItemsInAllCategories(filter: InAllCategoriesFilter): IngestedItemWithMeta[];
   getActiveCategoryCount(): number;
   listAllItems(filter: ReportFilter): IngestedItemWithMeta[];
+  listSlipDates(): string[];
   searchItems(query: string, filter: ReportFilter): IngestedItemWithMeta[];
+}
+
+export interface WhatsAppContactsRepository {
+  upsertMany(contacts: UpsertWhatsAppContactInput[]): void;
+  list(search?: string): WhatsAppContactWithAllowed[];
+  findByPhone(phoneNumber: string): WhatsAppContact | null;
 }
 
 export interface AppRepositories {
   contacts: ContactsRepository;
+  whatsappContacts: WhatsAppContactsRepository;
   categories: CategoriesRepository;
   imageCache: ImageCacheRepository;
   items: IngestedItemsRepository;

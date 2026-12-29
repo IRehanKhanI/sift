@@ -2,13 +2,13 @@ import { Router } from "express";
 import type { AppConfig } from "../config";
 import type { AppRepositories } from "../repositories/interfaces";
 import type { WhatsAppManager } from "../services/baileysService";
-import type { SwitchableClassifier } from "../services/switchableClassifier";
+import type { GeminiSlipParser } from "../services/geminiSlipParser";
 
 export function createHealthRouter(
   repos: AppRepositories,
   config: AppConfig,
   whatsapp: WhatsAppManager,
-  aiSettings?: SwitchableClassifier
+  parser?: GeminiSlipParser
 ): Router {
   const router = Router();
 
@@ -17,7 +17,7 @@ export function createHealthRouter(
     startOfToday.setHours(0, 0, 0, 0);
 
     const waStatus = whatsapp.getStatus();
-    const snapshot = aiSettings?.getSnapshot();
+    const aiSnapshot = parser?.getSettings();
 
     res.json({
       status: "ok",
@@ -25,11 +25,10 @@ export function createHealthRouter(
       item_count: repos.items.countTotal(),
       today_count: repos.items.countSince(startOfToday.toISOString()),
       active_categories: repos.reports.getActiveCategoryCount(),
-      model: snapshot?.active_model ?? config.openaiModel,
-      ai_provider: snapshot?.provider ?? "free",
-      local_fallback_active: snapshot?.local_fallback_active ?? false,
-      whatsapp_state: waStatus.state,
-      whatsapp_phone: waStatus.phone_number
+      model: aiSnapshot?.model ?? config.geminiModel,
+      has_gemini_key: aiSnapshot?.has_api_key ?? Boolean(config.geminiApiKey),
+      whatsapp_state: waStatus.status,
+      whatsapp_phone: waStatus.linkedPhone
     });
   });
 

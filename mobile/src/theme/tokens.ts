@@ -1,33 +1,52 @@
 import type { TextStyle } from "react-native";
 
 export const colors = {
-  canvas: "#F7F6F2",
+  canvas: "#F6F4EF",
   surface: "#FFFFFF",
-  surfaceSubtle: "#F0EEE7",
-  surfacePressed: "#E9E6DC",
-  border: "#E2DFD6",
-  borderStrong: "#C8C3B6",
+  surfaceLow: "#EFECE4",
+  surfaceSubtle: "#EAE6DC",
+  surfacePressed: "#E1DCD0",
+  border: "#DFDAD0",
+  borderStrong: "#C4BEB0",
 
-  ink: "#17181A",
-  inkSecondary: "#4E5158",
-  inkTertiary: "#646870",
+  ink: "#16181A",
+  inkSecondary: "#484C54",
+  inkTertiary: "#61666F",
 
-  accent: "#0F5C4D",
-  accentPressed: "#0B463B",
-  accentSoft: "#E6F2EE",
-  accentBorder: "#B4D6CB",
+  accent: "#0B5D4B",
+  accentPressed: "#08483A",
+  accentSoft: "#D6ECE4",
+  accentBorder: "#A8D2C3",
+  accentOnSoft: "#063B2F",
 
-  amber: "#8A4F0B",
-  amberSoft: "#FCF1DE",
-  amberBorder: "#E7C68E",
+  slate: "#1B4965",
+  slateSoft: "#DCEAF2",
 
-  danger: "#A62626",
-  dangerSoft: "#FBEAEA",
-  dangerBorder: "#E4B2B2",
+  amber: "#8F4F06",
+  amberSoft: "#FCEAD0",
+  amberBorder: "#E7C186",
+  amberOnSoft: "#5C3202",
+
+  danger: "#A82020",
+  dangerSoft: "#FBE9E9",
+  dangerBorder: "#E4B0B0",
 
   onAccent: "#FFFFFF",
-  overlay: "rgba(23, 24, 26, 0.42)"
+  overlay: "rgba(22, 24, 26, 0.44)"
 } as const;
+
+export const categoryDotPalette: Record<string, string> = {
+  "single digit": "#0B5D4B",
+  "double digit": "#1B4965",
+  "triple digit": "#6D4C41",
+  "triple into single": "#4A5D23",
+  "unclear / needs review": "#B45309"
+};
+
+export function getCategoryAccentColor(name: string): string {
+  const key = name.trim().toLowerCase();
+  return categoryDotPalette[key] ?? colors.slate;
+}
 
 export const spacing = {
   xs: 4,
@@ -40,9 +59,11 @@ export const spacing = {
 
 export const radii = {
   none: 0,
-  sm: 6,
-  md: 10,
-  lg: 14,
+  xs: 6,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 24,
   pill: 999
 } as const;
 
@@ -51,14 +72,14 @@ export const typography = {
     fontSize: 28,
     lineHeight: 34,
     fontWeight: "700" as const,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
     color: colors.ink
   },
   sectionTitle: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: "700" as const,
-    letterSpacing: 0.6,
+    letterSpacing: 0.8,
     color: colors.inkSecondary
   },
   rowTitle: {

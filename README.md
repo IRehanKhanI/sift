@@ -1,128 +1,58 @@
 # Sift
 
-Sift links directly to a **personal WhatsApp account** using **Baileys** (`@whiskeysockets/baileys`) inside a **Bun + Express.js** backend, classifies messages and images in real time with **OpenAI Vision**, stores exact counts in **SQLite**, and displays a clean no-graph count report in **Expo Go**.
+Sift links to a **personal WhatsApp account** using **Baileys** inside a **Bun + Express.js** backend, parses handwritten multi-slip photos and texts in real time with the **Google Gemini Free API** (`gemini-3.8-flash` default), computes exact entry counts and total costs in **SQLite**, and displays a Material 3 ledger in **Expo Go** (no graphs or charts).
 
-Single-user app: no login, no Meta Cloud API, no tunnels, no custom Kotlin native modules.
+## Default Slip Categories
 
-## Folder Structure
+1. **Single Digit** — single digit entries (`0`–`9`), e.g., `1x`, `x1`, `5x`.
+2. **Double Digit** — two-digit entries (`00`–`99`), e.g., `57`, `89`, `00`.
+3. **Triple Digit** — three-digit entries (`000`–`999`), e.g., `449x`, `478x`, `119x`.
+4. **Triple into Single** — triple digit multiplied by a single digit, e.g., `478x6`, `237x6`, `190x0`, `790x6`.
+5. **Unclear / Needs Review** — fallback for ambiguous shorthand (e.g., `X X - 100`) and circled subtotal mismatches.
 
-```text
-Sift/
-├── backend/
-│   ├── .env.example
-│   ├── data/
-│   │   ├── app.db
-│   │   └── baileys_auth/
-│   ├── uploads/
-│   ├── src/
-│   │   ├── config.ts
-│   │   ├── index.ts
-│   │   ├── server.ts
-│   │   ├── types/models.ts
-│   │   ├── repositories/
-│   │   │   ├── interfaces.ts
-│   │   │   └── sqlite/
-│   │   ├── services/
-│   │   │   ├── baileysService.ts
-│   │   │   ├── correlationBuffer.ts
-│   │   │   ├── imageResizer.ts
-│   │   │   ├── ingestionService.ts
-│   │   │   └── openaiClassifier.ts
-│   │   ├── routes/
-│   │   │   ├── categories.ts
-│   │   │   ├── contacts.ts
-│   │   │   ├── health.ts
-│   │   │   ├── ingest.ts
-│   │   │   ├── reports.ts
-│   │   │   └── whatsapp.ts
-│   │   └── middleware/errorHandler.ts
-│   └── tests/api.test.ts
-└── mobile/
-    ├── app.json
-    ├── package.json
-    └── src/
-        ├── App.tsx
-        ├── api/client.ts
-        ├── components/
-        ├── navigation/RootNavigator.tsx
-        ├── screens/
-        │   ├── ReportScreen.tsx
-        │   ├── CategoryItemsScreen.tsx
-        │   ├── ContactsScreen.tsx
-        │   ├── CategoriesScreen.tsx
-        │   └── SettingsScreen.tsx
-        ├── storage/settingsStorage.ts
-        ├── store/useSiftStore.ts
-        ├── theme/tokens.ts
-        ├── types/index.ts
-        └── utils/
-```
+## One-Click Windows Setup (For Friends)
 
-## Architecture Flow
+If you are testing Sift on Windows, you do not need to configure IPs manually:
 
-```text
-Personal WhatsApp Phone
-        │ (QR link once via Linked Devices)
-        ▼
-Bun + Express Backend (0.0.0.0:3000)
- ├── Baileys socket (./data/baileys_auth)
- │     ├── Ignores fromMe, status@broadcast, @g.us
- │     ├── Phone whitelist filter (allowed_contacts)
- │     ├── whatsapp_message_id idempotency check
- │     ├── downloadMediaMessage + sharp resize (max 1024px)
- │     ├── SHA-256 cache lookup (duplicates still counted)
- │     ├── 45s per-contact correlation_group_id
- │     └── OpenAI Vision (gpt-6-luna default)
- ├── SQLite (./data/app.db via repository layer)
- └── ./uploads/ (served at /uploads/:filename)
-        │
-        ▼
-Expo Go Mobile App (Android)
- ├── Report     (Server + WhatsApp status, gear icon, exact counts)
- ├── Contacts   (Phone picker or manual + country code)
- ├── Categories (Dynamic categories)
- └── Settings   (WhatsApp QR link, backend URL, OpenAI model/key)
-```
+1. Download or copy `start-windows.bat` and `start-windows.ps1` (or clone `https://github.com/IRehanKhanI/sift.git`).
+2. Double-click **`start-windows.bat`** (or run `powershell -ExecutionPolicy Bypass -File .\start-windows.ps1`).
+3. The script automatically:
+   - Installs **Git** and **Bun** if missing.
+   - Clones `https://github.com/IRehanKhanI/sift.git` if not already inside the repo.
+   - Detects your Windows LAN IPv4 address and writes `mobile/.env` (`EXPO_PUBLIC_BACKEND_URL=http://<YOUR_LAN_IP>:3000`).
+   - Copies `backend/.env.example` to `backend/.env` and optionally asks for your free `GEMINI_API_KEY` (you can skip and paste it later in the app).
+   - Opens TCP port `3000` in Windows Firewall if run as Administrator.
+   - Installs backend and mobile dependencies with `bun`, launches the backend in a separate window, waits for `/health`, prints your backend URL, and starts `bunx expo start --host lan`.
+4. Open **Expo Go** on Android (same Wi-Fi or hotspot) and scan the QR code. The backend URL is pre-configured automatically, and the in-app **Getting Started** checklist guides you through linking WhatsApp, picking a contact, and sending a test message (like `510-30`).
 
----
-
-## Arch Linux Quick Start
+## Arch Linux Setup
 
 ### 1. Configure Backend `.env`
 
-```bash
-cd backend
-cp .env.example .env
-```
-
-Edit `backend/.env`:
+Copy `backend/.env.example` to `backend/.env`:
 
 ```env
-OPENAI_API_KEY=your_openai_api_key_here
-OPENAI_MODEL=gpt-6-luna
 PORT=3000
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-3.8-flash
 ```
 
-Set `OPENAI_MODEL=gpt-6.2-sol` to switch models.
+Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). You can switch models (`gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`) and optionally override `GEMINI_API_KEY` from **Settings** in the app.
 
-### 2. Start Backend & Scan Baileys QR Once
+### 2. Start Backend
 
 ```bash
 cd backend
 bun install
-bun test
+NO_PROXY=127.0.0.1,localhost bun test
 bun run start
 ```
 
-1. A QR code prints directly in your Arch Linux terminal.
-2. On your phone, open **WhatsApp → Linked Devices → Link a Device** and scan it.
-3. Auth credentials save to `./data/baileys_auth` so you only scan once.
-
-*(You can also view the live QR code inside the app under **Settings → WhatsApp Link Status**.)*
+Session credentials are saved to `backend/data/baileys_auth`. Incoming slip photos are resized to max `1024px`, SHA-256 cached (reusing parsed JSON for identical re-sent images while inserting new counted rows), and queued cleanly with exponential backoff and fallback for Gemini `429`/`503` errors.
 
 ### 3. Run Expo Go on Android
 
-#### Option A: Over USB (`adb reverse` — most reliable)
+#### USB (`adb reverse`)
 
 ```bash
 adb reverse tcp:8081 tcp:8081
@@ -132,39 +62,40 @@ bun install
 bunx expo start --localhost --android
 ```
 
-In Sift, the default backend URL is already `http://localhost:3000`.
+#### Wi-Fi / Hotspot
 
-#### Option B: Over Wi-Fi / Hotspot
+1. Find your laptop LAN IP with `ip a`.
+2. Open port `3000` if firewall is enabled: `sudo ufw allow 3000/tcp`.
+3. Run `cd mobile && bun run start` and scan the QR in **Expo Go**. The app auto-detects the backend URL from Expo's host IP (or `EXPO_PUBLIC_BACKEND_URL`), and you can override or reset it anytime under **Settings → Developer Settings**.
 
-1. Find your laptop LAN IP:
-   ```bash
-   ip a
-   ```
-2. Open port `3000` if firewall is enabled:
-   ```bash
-   sudo ufw allow 3000/tcp
-   ```
-3. Start Expo:
-   ```bash
-   cd mobile
-   bun run start
-   ```
-4. Scan the QR code with **Expo Go**, open **Settings (gear icon)**, set `http://<YOUR_LAN_IP>:3000`, tap **Save URL**, and tap **Test Connection**.
+## First-Run App Flow
+
+When you open Sift for the first time, a live **Getting Started** checklist on the Report screen tracks progress automatically:
+
+1. **Connect to local backend**
+2. **Link your WhatsApp account** (via 8-character pairing code in Settings)
+3. **Pick a contact to track** (Contacts → Import from WhatsApp)
+4. **Send a test slip or text** (e.g., `510-30`)
+
+You can dismiss it anytime or reopen it under **Settings → Setup Guide**.
 
 ## API Endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | Server status, timestamp, item count, WhatsApp state |
-| `GET` | `/api/whatsapp/status` | `connected`, `connecting`, `qr_ready`, `disconnected` + QR data URL |
-| `POST` | `/api/whatsapp/logout` | Unlink and reset `./data/baileys_auth` for a new QR |
-| `GET` | `/api/reports/counts` | Exact SQL `COUNT(*)` per active category |
-| `GET` | `/api/reports/in-all-categories` | Items in every active category |
-| `GET` | `/api/categories/:id/items` | Underlying messages/images for a category |
+| `GET` | `/health` | Server status, entry count, Gemini model, WhatsApp state |
+| `GET/PATCH` | `/api/ai/settings` | View or update Gemini model & optional key override |
+| `GET` | `/api/whatsapp/status` | Baileys connection state & pairing code / QR status |
+| `POST` | `/api/whatsapp/pair` | Request 8-character WhatsApp pairing code |
+| `GET` | `/api/whatsapp/contacts` | Search synced individual WhatsApp contacts |
+| `POST` | `/api/whatsapp/contacts/sync` | Ask WhatsApp to resend contact list |
+| `POST` | `/api/whatsapp/contacts/select` | Whitelist selected WhatsApp contacts |
+| `POST` | `/api/whatsapp/logout` | Unlink and reset `backend/data/baileys_auth` |
+| `GET` | `/api/reports/counts` | SQL `entry_count`, `total_cost`, `needs_review_count`, and `grand_total` |
+| `GET` | `/api/reports/in-all-categories` | Slips spanning every active category |
+| `GET` | `/api/reports/items` | All ingested slips with extracted entries |
+| `GET` | `/api/reports/search` | Search by `raw_text`, `slip_ref`, `slip_date`, cost, contact, or category |
+| `GET` | `/api/categories/:id/items` | Extracted entries for a category |
 | `GET/POST/PATCH/DELETE` | `/api/contacts` | Whitelisted phone numbers |
-| `GET/POST/PATCH/DELETE` | `/api/categories` | Dynamic categories |
-| `GET` | `/uploads/:filename` | Saved image thumbnails |
-
-## Swapping SQLite to PostgreSQL / Supabase
-
-All SQL lives inside `backend/src/repositories/sqlite/`. Implement the five interfaces in `backend/src/repositories/interfaces.ts` and swap the factory in `backend/src/index.ts`.
+| `GET/POST/PATCH/DELETE` | `/api/categories` | Manage categories |
+| `GET` | `/uploads/:filename` | Saved slip images |

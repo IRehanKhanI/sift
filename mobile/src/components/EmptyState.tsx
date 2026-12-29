@@ -1,5 +1,6 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Surface, Text } from "react-native-paper";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 import { PrimaryButton } from "./PrimaryButton";
 
@@ -12,27 +13,25 @@ interface EmptyStateProps {
 
 export function EmptyState({ title, message, actionLabel, onAction }: EmptyStateProps) {
   return (
-    <View style={styles.container}>
+    <Surface elevation={0} style={styles.container}>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.message}>{message}</Text>
       {actionLabel && onAction ? (
         <View style={styles.action}>
-          <PrimaryButton label={actionLabel} onPress={onAction} variant="secondary" />
+          <PrimaryButton label={actionLabel} onPress={onAction} variant="tonal" />
         </View>
       ) : null}
-    </View>
+    </Surface>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     marginHorizontal: spacing.md,
-    marginTop: spacing.md,
+    marginTop: spacing.sm,
     padding: spacing.lg,
     backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border
+    borderRadius: radii.lg
   },
   title: {
     ...typography.rowTitle

@@ -1,5 +1,6 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
+import { Divider, Surface } from "react-native-paper";
 import { colors, radii, spacing } from "../theme/tokens";
 
 interface LoadingRowsProps {
@@ -8,14 +9,17 @@ interface LoadingRowsProps {
 
 export function LoadingRows({ count = 4 }: LoadingRowsProps) {
   return (
-    <View style={styles.container}>
+    <Surface elevation={0} style={styles.container}>
       {Array.from({ length: count }).map((_, index) => (
-        <View key={index} style={[styles.row, index === count - 1 && styles.lastRow]}>
-          <View style={styles.leftBar} />
-          <View style={styles.rightBar} />
+        <View key={index}>
+          {index > 0 ? <Divider style={styles.divider} /> : null}
+          <View style={styles.row}>
+            <View style={styles.leftBar} />
+            <View style={styles.rightBar} />
+          </View>
         </View>
       ))}
-    </View>
+    </Surface>
   );
 }
 
@@ -23,22 +27,18 @@ const styles = StyleSheet.create({
   container: {
     marginHorizontal: spacing.md,
     backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radii.lg,
     overflow: "hidden"
+  },
+  divider: {
+    backgroundColor: colors.border
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md + 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
-  },
-  lastRow: {
-    borderBottomWidth: 0
+    paddingVertical: spacing.md + 4
   },
   leftBar: {
     height: 16,

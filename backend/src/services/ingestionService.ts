@@ -5,10 +5,13 @@ import type { AppRepositories } from "../repositories/interfaces";
 import {
   normalizePhoneNumber,
   type ClassifiedItemResult,
-  type ItemType
+  type CreateSlipEntryInput,
+  type ItemType,
+  type SlipEntryRecord,
+  type SlipParseResult
 } from "../types/models";
 import { CorrelationBuffer } from "./correlationBuffer";
-import type { Classifier } from "./openaiClassifier";
+import type { SlipParser } from "./geminiSlipParser";
 import { resizeImageBuffer } from "./imageResizer";
 
 export interface IngestRequestInput {
@@ -30,12 +33,33 @@ export class ContactNotWhitelistedError extends Error {
   }
 }
 
+function normalizeSlipDate(rawSlipDate: string | null, receivedAtIso: string): string | null {
+  if (!rawSlipDate) return null;
+  const trimmed = rawSlipDate.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const dayMatch = /^(\d{1,2})$/.exec(trimmed);
+  if (dayMatch) {
+    const day = Number.parseInt(dayMatch[1], 10);
+    if (day >= 1 && day <= 31) {
+      const refDate = new Date(receivedAtIso);
+      const validRef = Number.isNaN(refDate.getTime()) ? new Date() : refDate;
+      const year = validRef.getUTCFullYear();
+      const month = String(validRef.getUTCMonth() + 1).padStart(2, "0");
+      return `${year}-${month}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  return trimmed;
+}
+
 export class IngestionService {
   private readonly correlationBuffer: CorrelationBuffer;
 
   constructor(
     private readonly repos: AppRepositories,
-    private readonly classifier: Classifier,
+    private readonly parser: SlipParser,
     private readonly uploadsDir: string,
     correlationWindowMs: number
   ) {
@@ -50,19 +74,8 @@ export class IngestionService {
       if (existing) {
         const contact = this.repos.contacts.findById(existing.contact_id);
         const categories = this.repos.items.getCategoryNamesForItem(existing.id);
-        return {
-          item: {
-            ...existing,
-            contact_display_name: contact?.display_name ?? existing.sender_phone ?? "Unknown",
-            contact_whatsapp_name: contact?.whatsapp_match_name ?? existing.sender_phone ?? "Unknown",
-            image_url: existing.image_path ? `/uploads/${path.basename(existing.image_path)}` : null,
-            categories
-          },
-          matched_categories: categories,
-          cache_hit: true,
-          correlated_context_used: false,
-          deduplicated: true
-        };
+        const entries = this.repos.items.getSlipEntriesForItem(existing.id);
+        return this.buildResult(existing, contact, categories, entries, true, false, true);
       }
     }
 
@@ -125,95 +138,152 @@ export class IngestionService {
 
     const activeCategories = this.repos.categories.listActive();
     const categoryByLowerName = new Map(activeCategories.map((cat) => [cat.name.toLowerCase(), cat]));
+    const fallbackCategory =
+      categoryByLowerName.get("unclear / needs review") ?? activeCategories[0] ?? null;
 
-    let matchedNames: string[] = [];
+    let parseResult: SlipParseResult | null = null;
     let cacheHit = false;
 
     try {
       if (imageHash) {
         const cached = this.repos.imageCache.findByHash(imageHash);
-        if (cached) {
+        if (cached && cached.parsed_payload) {
           cacheHit = true;
-          matchedNames = cached.assigned_categories;
+          parseResult = cached.parsed_payload;
         }
       }
 
       if (!cacheHit) {
-        const classification = await this.classifier.classify({
+        parseResult = await this.parser.parse({
           textContent: createdItem.text_content,
           correlatedTexts,
           imagePath: savedImagePath,
           activeCategories
         });
 
-        const assignedNames = new Set<string>(classification.existingCategories);
-
-        for (const proposal of classification.newCategories) {
-          const cleanName = proposal.name.trim();
-          if (!cleanName) continue;
-          const existingCat = this.repos.categories.findByName(cleanName);
-          if (existingCat) {
-            if (existingCat.is_active) {
-              categoryByLowerName.set(existingCat.name.toLowerCase(), existingCat);
-              assignedNames.add(existingCat.name);
-            }
-          } else {
-            const createdCat = this.repos.categories.create({
-              name: cleanName,
-              description: proposal.description,
-              is_active: true
-            });
-            categoryByLowerName.set(createdCat.name.toLowerCase(), createdCat);
-            assignedNames.add(createdCat.name);
-          }
-        }
-
-        matchedNames = Array.from(assignedNames);
-
         if (imageHash) {
-          this.repos.imageCache.upsert(imageHash, matchedNames);
+          const uniqueCategoryNames = Array.from(
+            new Set(
+              parseResult.slips.flatMap((slip) => slip.entries.map((entry) => entry.category))
+            )
+          );
+          this.repos.imageCache.upsert(imageHash, uniqueCategoryNames, parseResult);
         }
       }
 
-      const categoryIds: number[] = [];
-      for (const name of matchedNames) {
-        let match = categoryByLowerName.get(name.toLowerCase());
-        if (!match) {
-          const existingCat = this.repos.categories.findByName(name);
-          if (existingCat && existingCat.is_active) {
-            match = existingCat;
-          } else if (!existingCat && cacheHit) {
-            match = this.repos.categories.create({ name, description: "", is_active: true });
-          }
-        }
-        if (match) {
-          categoryIds.push(match.id);
+      const entriesToInsert: CreateSlipEntryInput[] = [];
+      const distinctCategoryIds = new Set<number>();
+
+      for (const slip of parseResult?.slips ?? []) {
+        const normalizedDate = normalizeSlipDate(slip.slip_date, receivedAt);
+        const computedSum = slip.entries.reduce(
+          (sum, entry) => sum + (Number.isFinite(entry.cost) ? entry.cost : 0),
+          0
+        );
+        const totalMismatch =
+          slip.slip_printed_or_circled_total !== null &&
+          Math.abs(computedSum - slip.slip_printed_or_circled_total) > 0.01;
+
+        for (const entry of slip.entries) {
+          const matchedCategory =
+            categoryByLowerName.get(entry.category.trim().toLowerCase()) ?? fallbackCategory;
+          if (!matchedCategory) continue;
+
+          distinctCategoryIds.add(matchedCategory.id);
+          const isFallback = matchedCategory.name.toLowerCase() === "unclear / needs review";
+          entriesToInsert.push({
+            item_id: createdItem.id,
+            category_id: matchedCategory.id,
+            slip_ref: slip.slip_ref,
+            slip_date: normalizedDate,
+            raw_text: entry.raw_text,
+            cost: Number.isFinite(entry.cost) ? entry.cost : 0,
+            needs_review: entry.needs_review || isFallback || totalMismatch,
+            slip_printed_or_circled_total: slip.slip_printed_or_circled_total
+          });
         }
       }
 
-      this.repos.items.attachCategories(createdItem.id, categoryIds);
+      this.repos.items.attachCategories(createdItem.id, Array.from(distinctCategoryIds));
+      const insertedEntries = this.repos.items.insertSlipEntries(entriesToInsert);
       const processedAt = new Date().toISOString();
       this.repos.items.updateStatus(createdItem.id, "done", processedAt);
 
       const finalCategories = this.repos.items.getCategoryNamesForItem(createdItem.id);
-      return {
-        item: {
-          ...createdItem,
-          processed_at: processedAt,
-          status: "done",
-          contact_display_name: contact.display_name,
-          contact_whatsapp_name: contact.whatsapp_match_name,
-          image_url: savedImagePath ? `/uploads/${path.basename(savedImagePath)}` : null,
-          categories: finalCategories
-        },
-        matched_categories: finalCategories,
-        cache_hit: cacheHit,
-        correlated_context_used: correlatedTexts.length > 0
-      };
+      return this.buildResult(
+        { ...createdItem, processed_at: processedAt, status: "done" },
+        contact,
+        finalCategories,
+        insertedEntries,
+        cacheHit,
+        correlatedTexts.length > 0,
+        false
+      );
     } catch (error) {
       this.repos.items.updateStatus(createdItem.id, "failed", new Date().toISOString());
       throw error;
     }
+  }
+
+  private buildResult(
+    item: {
+      id: number;
+      contact_id: number;
+      whatsapp_message_id: string | null;
+      sender_phone: string | null;
+      correlation_group_id: string | null;
+      item_type: ItemType;
+      text_content: string | null;
+      image_path: string | null;
+      image_hash: string | null;
+      received_at: string;
+      processed_at: string | null;
+      status: "pending" | "processing" | "done" | "failed";
+    },
+    contact: { display_name: string; whatsapp_match_name: string } | null,
+    categories: string[],
+    entries: SlipEntryRecord[],
+    cacheHit: boolean,
+    correlatedContextUsed: boolean,
+    deduplicated: boolean
+  ): ClassifiedItemResult {
+    const totalCost = entries.reduce((sum, entry) => sum + entry.cost, 0);
+    const needsReview = entries.some((entry) => entry.needs_review);
+    const slipRefs = Array.from(
+      new Set(entries.map((entry) => entry.slip_ref).filter((ref): ref is string => Boolean(ref)))
+    );
+    const slipDates = Array.from(
+      new Set(entries.map((entry) => entry.slip_date).filter((d): d is string => Boolean(d)))
+    );
+    const rawPreview =
+      entries.length > 0
+        ? entries
+            .slice(0, 4)
+            .map((entry) => `${entry.raw_text} - ${entry.cost}`)
+            .join(", ")
+        : null;
+
+    return {
+      item: {
+        ...item,
+        contact_display_name: contact?.display_name ?? item.sender_phone ?? "Unknown",
+        contact_whatsapp_name: contact?.whatsapp_match_name ?? item.sender_phone ?? "Unknown",
+        image_url: item.image_path ? `/uploads/${path.basename(item.image_path)}` : null,
+        categories,
+        raw_text: rawPreview,
+        slip_ref: slipRefs.length > 0 ? slipRefs.join(", ") : null,
+        slip_date: slipDates.length > 0 ? slipDates.join(", ") : null,
+        cost: totalCost,
+        needs_review: needsReview,
+        entry_count: entries.length,
+        entries
+      },
+      matched_categories: categories,
+      extracted_entries: entries,
+      cache_hit: cacheHit,
+      correlated_context_used: correlatedContextUsed,
+      ...(deduplicated ? { deduplicated: true } : {})
+    };
   }
 
   private resolveItemType(requested: ItemType, hasImage: boolean, text: string | null): ItemType {

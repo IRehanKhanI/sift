@@ -1,6 +1,8 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, radii, spacing, touchTargetMin, typography } from "../theme/tokens";
+import { StyleSheet, View } from "react-native";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { Button, Surface, Text } from "react-native-paper";
+import { colors, radii, spacing, typography } from "../theme/tokens";
 
 interface ErrorBannerProps {
   title: string;
@@ -10,22 +12,26 @@ interface ErrorBannerProps {
 
 export function ErrorBanner({ title, message, onRetry }: ErrorBannerProps) {
   return (
-    <View style={styles.container} accessibilityRole="alert">
+    <Surface elevation={0} style={styles.container} accessibilityRole="alert">
+      <MaterialCommunityIcons name="alert-circle-outline" size={20} color={colors.danger} />
       <View style={styles.body}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.message}>{message}</Text>
       </View>
       {onRetry ? (
-        <Pressable
+        <Button
+          mode="outlined"
+          compact
           onPress={onRetry}
-          accessibilityRole="button"
+          textColor={colors.danger}
+          style={styles.retryButton}
+          contentStyle={styles.retryContent}
           accessibilityLabel="Retry request"
-          style={({ pressed }) => [styles.retryButton, pressed && styles.retryPressed]}
         >
-          <Text style={styles.retryText}>Retry</Text>
-        </Pressable>
+          Retry
+        </Button>
       ) : null}
-    </View>
+    </Surface>
   );
 }
 
@@ -37,9 +43,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     padding: spacing.md,
     backgroundColor: colors.dangerSoft,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
+    borderRadius: radii.lg,
     gap: spacing.sm
   },
   body: {
@@ -56,19 +60,11 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   retryButton: {
-    minHeight: touchTargetMin - 8,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.sm,
-    borderWidth: 1,
+    borderRadius: radii.pill,
     borderColor: colors.dangerBorder,
-    backgroundColor: colors.surface,
-    justifyContent: "center"
+    backgroundColor: colors.surface
   },
-  retryPressed: {
-    backgroundColor: colors.surfacePressed
-  },
-  retryText: {
-    ...typography.label,
-    color: colors.danger
+  retryContent: {
+    minHeight: 40
   }
 });

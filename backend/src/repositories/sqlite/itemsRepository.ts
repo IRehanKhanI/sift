@@ -4,10 +4,12 @@ import type { IngestedItemsRepository } from "../interfaces";
 import type {
   CategoryItemsFilter,
   CreateIngestedItemInput,
+  CreateSlipEntryInput,
   IngestedItem,
-  IngestedItemWithMeta,
   ItemStatus,
-  ItemType
+  ItemType,
+  SlipEntryRecord,
+  SlipEntryWithItemMeta
 } from "../../types/models";
 
 interface ItemRow {
@@ -25,9 +27,28 @@ interface ItemRow {
   status: ItemStatus;
 }
 
-interface ItemMetaRow extends ItemRow {
+interface SlipEntryRow {
+  id: number;
+  item_id: number;
+  category_id: number;
+  category_name: string;
+  slip_ref: string | null;
+  slip_date: string | null;
+  raw_text: string;
+  cost: number;
+  needs_review: number;
+  slip_printed_or_circled_total: number | null;
+  created_at: string;
+}
+
+interface SlipEntryMetaRow extends SlipEntryRow {
+  contact_id: number;
   contact_display_name: string;
-  contact_whatsapp_name: string;
+  sender_phone: string | null;
+  item_type: ItemType;
+  text_content: string | null;
+  image_path: string | null;
+  received_at: string;
 }
 
 function toImageUrl(imagePath: string | null): string | null {
@@ -35,6 +56,40 @@ function toImageUrl(imagePath: string | null): string | null {
     return null;
   }
   return `/uploads/${path.basename(imagePath)}`;
+}
+
+function mapSlipEntryRow(row: SlipEntryRow): SlipEntryRecord {
+  return {
+    id: row.id,
+    item_id: row.item_id,
+    category_id: row.category_id,
+    category_name: row.category_name,
+    slip_ref: row.slip_ref,
+    slip_date: row.slip_date,
+    raw_text: row.raw_text,
+    cost: Number(row.cost),
+    needs_review: row.needs_review === 1,
+    slip_printed_or_circled_total:
+      row.slip_printed_or_circled_total === null ? null : Number(row.slip_printed_or_circled_total),
+    created_at: row.created_at
+  };
+}
+
+function appendSlipDateCondition(
+  conditions: string[],
+  params: Array<string | number>,
+  slipDate: string
+): void {
+  const trimmed = slipDate.trim();
+  if (!trimmed) return;
+  if (/^\d{1,2}$/.test(trimmed)) {
+    const padded = trimmed.padStart(2, "0");
+    conditions.push("(se.slip_date = ? OR se.slip_date LIKE ?)");
+    params.push(trimmed, `%-${padded}`);
+    return;
+  }
+  conditions.push("se.slip_date = ?");
+  params.push(trimmed);
 }
 
 export class SqliteIngestedItemsRepository implements IngestedItemsRepository {
@@ -105,6 +160,65 @@ export class SqliteIngestedItemsRepository implements IngestedItemsRepository {
     tx();
   }
 
+  insertSlipEntries(entries: CreateSlipEntryInput[]): SlipEntryRecord[] {
+    if (entries.length === 0) {
+      return [];
+    }
+
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(
+      `INSERT INTO slip_entries (
+        item_id, category_id, slip_ref, slip_date, raw_text, cost,
+        needs_review, slip_printed_or_circled_total, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const insertedIds: number[] = [];
+    const tx = this.db.transaction(() => {
+      for (const entry of entries) {
+        const result = stmt.run(
+          entry.item_id,
+          entry.category_id,
+          entry.slip_ref,
+          entry.slip_date,
+          entry.raw_text,
+          entry.cost,
+          entry.needs_review ? 1 : 0,
+          entry.slip_printed_or_circled_total,
+          now
+        );
+        insertedIds.push(Number(result.lastInsertRowid));
+      }
+    });
+    tx();
+
+    const placeholders = insertedIds.map(() => "?").join(", ");
+    const rows = this.db
+      .query(
+        `SELECT se.*, c.name AS category_name
+         FROM slip_entries se
+         INNER JOIN categories c ON c.id = se.category_id
+         WHERE se.id IN (${placeholders})
+         ORDER BY se.id ASC`
+      )
+      .all(...insertedIds) as SlipEntryRow[];
+
+    return rows.map(mapSlipEntryRow);
+  }
+
+  getSlipEntriesForItem(itemId: number): SlipEntryRecord[] {
+    const rows = this.db
+      .query(
+        `SELECT se.*, c.name AS category_name
+         FROM slip_entries se
+         INNER JOIN categories c ON c.id = se.category_id
+         WHERE se.item_id = ?
+         ORDER BY se.id ASC`
+      )
+      .all(itemId) as SlipEntryRow[];
+    return rows.map(mapSlipEntryRow);
+  }
+
   getCategoryNamesForItem(itemId: number): string[] {
     const rows = this.db
       .query(
@@ -119,19 +233,24 @@ export class SqliteIngestedItemsRepository implements IngestedItemsRepository {
   }
 
   countTotal(): number {
-    const row = this.db.query("SELECT COUNT(*) as count FROM ingested_items").get() as { count: number };
+    const row = this.db.query("SELECT COUNT(*) as count FROM slip_entries").get() as { count: number };
     return row.count;
   }
 
   countSince(isoTimestamp: string): number {
     const row = this.db
-      .query("SELECT COUNT(*) as count FROM ingested_items WHERE received_at >= ?")
+      .query(
+        `SELECT COUNT(*) as count
+         FROM slip_entries se
+         INNER JOIN ingested_items i ON i.id = se.item_id
+         WHERE i.received_at >= ?`
+      )
       .get(isoTimestamp) as { count: number };
     return row.count;
   }
 
-  listByCategoryId(categoryId: number, filter: CategoryItemsFilter): IngestedItemWithMeta[] {
-    const conditions: string[] = ["ic.category_id = ?"];
+  listEntriesByCategoryId(categoryId: number, filter: CategoryItemsFilter): SlipEntryWithItemMeta[] {
+    const conditions: string[] = ["se.category_id = ?"];
     const params: Array<string | number> = [categoryId];
 
     if (filter.start_date) {
@@ -146,37 +265,43 @@ export class SqliteIngestedItemsRepository implements IngestedItemsRepository {
       conditions.push("i.contact_id = ?");
       params.push(filter.contact_id);
     }
+    if (filter.slip_date) {
+      appendSlipDateCondition(conditions, params, filter.slip_date);
+    }
+    if (filter.needs_review === true) {
+      conditions.push("se.needs_review = 1");
+    }
 
     const sql = `
       SELECT
-        i.*,
-        ac.display_name AS contact_display_name,
-        ac.whatsapp_match_name AS contact_whatsapp_name
-      FROM ingested_items i
-      INNER JOIN item_categories ic ON ic.item_id = i.id
+        se.*,
+        c.name AS category_name,
+        i.contact_id,
+        i.sender_phone,
+        i.item_type,
+        i.text_content,
+        i.image_path,
+        i.received_at,
+        ac.display_name AS contact_display_name
+      FROM slip_entries se
+      INNER JOIN categories c ON c.id = se.category_id
+      INNER JOIN ingested_items i ON i.id = se.item_id
       INNER JOIN allowed_contacts ac ON ac.id = i.contact_id
       WHERE ${conditions.join(" AND ")}
-      ORDER BY i.received_at DESC, i.id DESC
+      ORDER BY i.received_at DESC, se.id DESC
     `;
 
-    const rows = this.db.query(sql).all(...params) as ItemMetaRow[];
+    const rows = this.db.query(sql).all(...params) as SlipEntryMetaRow[];
     return rows.map((row) => ({
-      id: row.id,
+      ...mapSlipEntryRow(row),
       contact_id: row.contact_id,
-      whatsapp_message_id: row.whatsapp_message_id,
+      contact_display_name: row.contact_display_name,
       sender_phone: row.sender_phone,
-      correlation_group_id: row.correlation_group_id,
       item_type: row.item_type,
       text_content: row.text_content,
-      image_path: row.image_path,
-      image_hash: row.image_hash,
-      received_at: row.received_at,
-      processed_at: row.processed_at,
-      status: row.status,
-      contact_display_name: row.contact_display_name,
-      contact_whatsapp_name: row.contact_whatsapp_name,
       image_url: toImageUrl(row.image_path),
-      categories: this.getCategoryNamesForItem(row.id)
+      received_at: row.received_at,
+      categories: this.getCategoryNamesForItem(row.item_id)
     }));
   }
 }

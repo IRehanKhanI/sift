@@ -16,6 +16,12 @@ function parseOptionalString(value: unknown): string | undefined {
   return value.trim();
 }
 
+function parseOptionalBoolean(value: unknown): boolean | undefined {
+  if (value === "true" || value === "1") return true;
+  if (value === "false" || value === "0") return false;
+  return undefined;
+}
+
 export function createReportsRouter(repos: AppRepositories): Router {
   const router = Router();
 
@@ -23,20 +29,28 @@ export function createReportsRouter(repos: AppRepositories): Router {
     const startDate = parseOptionalString(req.query.start_date);
     const endDate = parseOptionalString(req.query.end_date);
     const contactId = parseOptionalInt(req.query.contact_id);
+    const slipDate = parseOptionalString(req.query.slip_date);
+    const needsReview = parseOptionalBoolean(req.query.needs_review);
 
-    const counts = repos.reports.getCategoryCounts({
+    const result = repos.reports.getCategoryCounts({
       start_date: startDate,
       end_date: endDate,
-      contact_id: contactId
+      contact_id: contactId,
+      slip_date: slipDate,
+      needs_review: needsReview
     });
 
     res.json({
       active_category_count: repos.reports.getActiveCategoryCount(),
-      counts,
+      counts: result.counts,
+      grand_total: result.grand_total,
+      available_slip_dates: repos.reports.listSlipDates(),
       filters: {
         start_date: startDate ?? null,
         end_date: endDate ?? null,
-        contact_id: contactId ?? null
+        contact_id: contactId ?? null,
+        slip_date: slipDate ?? null,
+        needs_review: needsReview ?? null
       }
     });
   });
@@ -44,10 +58,16 @@ export function createReportsRouter(repos: AppRepositories): Router {
   router.get("/in-all-categories", (req, res) => {
     const startDate = parseOptionalString(req.query.start_date);
     const endDate = parseOptionalString(req.query.end_date);
+    const contactId = parseOptionalInt(req.query.contact_id);
+    const slipDate = parseOptionalString(req.query.slip_date);
+    const needsReview = parseOptionalBoolean(req.query.needs_review);
 
     const items = repos.reports.getItemsInAllCategories({
       start_date: startDate,
-      end_date: endDate
+      end_date: endDate,
+      contact_id: contactId,
+      slip_date: slipDate,
+      needs_review: needsReview
     });
 
     res.json({
@@ -61,11 +81,15 @@ export function createReportsRouter(repos: AppRepositories): Router {
     const startDate = parseOptionalString(req.query.start_date);
     const endDate = parseOptionalString(req.query.end_date);
     const contactId = parseOptionalInt(req.query.contact_id);
+    const slipDate = parseOptionalString(req.query.slip_date);
+    const needsReview = parseOptionalBoolean(req.query.needs_review);
 
     const items = repos.reports.listAllItems({
       start_date: startDate,
       end_date: endDate,
-      contact_id: contactId
+      contact_id: contactId,
+      slip_date: slipDate,
+      needs_review: needsReview
     });
 
     res.json({
@@ -79,11 +103,15 @@ export function createReportsRouter(repos: AppRepositories): Router {
     const startDate = parseOptionalString(req.query.start_date);
     const endDate = parseOptionalString(req.query.end_date);
     const contactId = parseOptionalInt(req.query.contact_id);
+    const slipDate = parseOptionalString(req.query.slip_date);
+    const needsReview = parseOptionalBoolean(req.query.needs_review);
 
     const items = repos.reports.searchItems(q, {
       start_date: startDate,
       end_date: endDate,
-      contact_id: contactId
+      contact_id: contactId,
+      slip_date: slipDate,
+      needs_review: needsReview
     });
 
     res.json({

@@ -1,5 +1,6 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "react-native-paper";
 import { colors, spacing, typography } from "../theme/tokens";
 
 interface ScreenHeaderProps {
@@ -25,11 +26,11 @@ export function ScreenHeader({ title, subtitle, rightSlot }: ScreenHeaderProps) 
 const styles = StyleSheet.create({
   container: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
+    paddingBottom: spacing.sm + 2,
     backgroundColor: colors.canvas
   },
   textColumn: {

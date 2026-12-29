@@ -1,13 +1,14 @@
 import type {
-  AIProviderMode,
   AISettingsResponse,
   AllowedContact,
   Category,
   CategoryItemsResponse,
+  GeminiModelId,
   HealthResponse,
   InAllCategoriesResponse,
   IngestedItemWithMeta,
   ReportCountsResponse,
+  WhatsAppContactItem,
   WhatsAppStatusResponse
 } from "../types";
 
@@ -54,13 +55,21 @@ async function requestJson<T>(baseUrl: string, path: string, init?: RequestInit)
   }
 }
 
-function buildQuery(params: Record<string, string | number | null | undefined>): string {
+function buildQuery(params: Record<string, string | number | boolean | null | undefined>): string {
   const parts: string[] = [];
   for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || value === "") continue;
+    if (value === undefined || value === null || value === "" || value === false) continue;
     parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
   }
   return parts.length > 0 ? `?${parts.join("&")}` : "";
+}
+
+export interface ReportQueryParams {
+  start_date?: string;
+  end_date?: string;
+  contact_id?: number | null;
+  slip_date?: string | null;
+  needs_review?: boolean;
 }
 
 export const siftApi = {
@@ -75,12 +84,8 @@ export const siftApi = {
   updateAISettings(
     baseUrl: string,
     payload: Partial<{
-      provider: AIProviderMode;
-      free_base_url: string;
-      free_model: string;
-      free_api_key: string;
-      paid_model: string;
-      paid_api_key: string;
+      model: GeminiModelId;
+      api_key: string;
     }>
   ): Promise<AISettingsResponse> {
     return requestJson<AISettingsResponse>(baseUrl, "/api/ai/settings", {
@@ -93,6 +98,51 @@ export const siftApi = {
     return requestJson<WhatsAppStatusResponse>(baseUrl, "/api/whatsapp/status");
   },
 
+  requestWhatsAppPairingCode(
+    baseUrl: string,
+    phoneNumber: string
+  ): Promise<{ pairingCode: string }> {
+    return requestJson<{ pairingCode: string }>(baseUrl, "/api/whatsapp/pair", {
+      method: "POST",
+      body: JSON.stringify({ phoneNumber })
+    });
+  },
+
+  listWhatsAppContacts(
+    baseUrl: string,
+    search?: string
+  ): Promise<{ contacts: WhatsAppContactItem[] }> {
+    const query = buildQuery({ search });
+    return requestJson<{ contacts: WhatsAppContactItem[] }>(
+      baseUrl,
+      `/api/whatsapp/contacts${query}`
+    );
+  },
+
+  syncWhatsAppContacts(
+    baseUrl: string
+  ): Promise<{ count: number; contacts: WhatsAppContactItem[] }> {
+    return requestJson<{ count: number; contacts: WhatsAppContactItem[] }>(
+      baseUrl,
+      "/api/whatsapp/contacts/sync",
+      { method: "POST" }
+    );
+  },
+
+  selectWhatsAppContacts(
+    baseUrl: string,
+    payload: { phoneNumbers: string[] } | { phoneNumber: string; displayName?: string }
+  ): Promise<{ count: number; contacts: AllowedContact[] }> {
+    return requestJson<{ count: number; contacts: AllowedContact[] }>(
+      baseUrl,
+      "/api/whatsapp/contacts/select",
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      }
+    );
+  },
+
   logoutWhatsApp(baseUrl: string): Promise<{ status: string; whatsapp: WhatsAppStatusResponse }> {
     return requestJson<{ status: string; whatsapp: WhatsAppStatusResponse }>(
       baseUrl,
@@ -101,27 +151,24 @@ export const siftApi = {
     );
   },
 
-  getCounts(
-    baseUrl: string,
-    filters: { start_date?: string; end_date?: string; contact_id?: number | null }
-  ): Promise<ReportCountsResponse> {
-    const query = buildQuery(filters);
+  getCounts(baseUrl: string, filters: ReportQueryParams): Promise<ReportCountsResponse> {
+    const query = buildQuery({ ...filters });
     return requestJson<ReportCountsResponse>(baseUrl, `/api/reports/counts${query}`);
   },
 
   getInAllCategories(
     baseUrl: string,
-    filters: { start_date?: string; end_date?: string }
+    filters: ReportQueryParams
   ): Promise<InAllCategoriesResponse> {
-    const query = buildQuery(filters);
+    const query = buildQuery({ ...filters });
     return requestJson<InAllCategoriesResponse>(baseUrl, `/api/reports/in-all-categories${query}`);
   },
 
   getAllReportItems(
     baseUrl: string,
-    filters: { start_date?: string; end_date?: string; contact_id?: number | null }
+    filters: ReportQueryParams
   ): Promise<{ count: number; items: IngestedItemWithMeta[] }> {
-    const query = buildQuery(filters);
+    const query = buildQuery({ ...filters });
     return requestJson<{ count: number; items: IngestedItemWithMeta[] }>(
       baseUrl,
       `/api/reports/items${query}`
@@ -131,7 +178,7 @@ export const siftApi = {
   searchReportItems(
     baseUrl: string,
     q: string,
-    filters: { start_date?: string; end_date?: string; contact_id?: number | null }
+    filters: ReportQueryParams
   ): Promise<{ query: string; count: number; items: IngestedItemWithMeta[] }> {
     const query = buildQuery({ q, ...filters });
     return requestJson<{ query: string; count: number; items: IngestedItemWithMeta[] }>(
@@ -143,9 +190,9 @@ export const siftApi = {
   getCategoryItems(
     baseUrl: string,
     categoryId: number,
-    filters: { start_date?: string; end_date?: string; contact_id?: number | null }
+    filters: ReportQueryParams
   ): Promise<CategoryItemsResponse> {
-    const query = buildQuery(filters);
+    const query = buildQuery({ ...filters });
     return requestJson<CategoryItemsResponse>(baseUrl, `/api/categories/${categoryId}/items${query}`);
   },
 
